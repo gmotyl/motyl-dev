@@ -25,4 +25,4 @@ Mail wspomina też o analizie 24 miesięcy danych z wyszukiwarki Google dotyczą
 
 **Why do I care:** Dla frontendowca najbardziej użyteczny jest wątek weryfikacji: dowód w Lean sprawdza się maszynowo, więc zaufanie przesuwa się z autora na kompilator. To ten sam mechanizm, który broni kodu generowanego przez agentów. Reszta to ciekawostki.
 
-**Link:** [Can It Run Doom? Apparently, So Can a 3D Printer](https://hackernoon.com)
+**Link:** [Can It Run Doom? Apparently, So Can a 3D Printer](https://hackernoon.com/can-it-run-doom-apparently-so-can-a-3d-printer)

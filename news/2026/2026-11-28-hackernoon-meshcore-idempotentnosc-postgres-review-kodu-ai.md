@@ -22,7 +22,7 @@ Z samego opisu nie da się ocenić zasięgu, przepustowości ani tego, co dzieje
 
 **Why do I care:** To historia głównie sprzętowa i hobbystyczna, ale dla architekta ciekawa jako przykład systemu bez centralnego operatora. Sieć działa tylko dopóki lokalna społeczność utrzymuje węzły, a to klasyczny problem utrzymania, znany z open source.
 
-**Link:** [Off-Grid Messaging with MeshCore: How to Text When the Cell Towers Go Dark](https://hackernoon.com)
+**Link:** [Off-Grid Messaging with MeshCore: How to Text When the Cell Towers Go Dark](https://hackernoon.com/off-grid-messaging-with-meshcore-how-to-text-when-the-cell-towers-go-dark)
 
 ## Idempotentność API w Node.js i PostgreSQL
 
@@ -39,7 +39,7 @@ To sensowny argument, ale newsletter nie mówi nic o kosztach: dodatkowe obcią�
 
 **Why do I care:** Każdy, kto buduje płatności albo zamówienia, powinien znać ten wzorzec. W praktyce to jeden z tych tematów, w których frontend wysyła ponowne żądanie po timeoucie, a backend musi to przeżyć. Warto zapytać swój zespół backendowy, gdzie dziś leży klucz.
 
-**Link:** [Implementing Transactional API Idempotency With Node.js and PostgreSQL](https://hackernoon.com)
+**Link:** [Implementing Transactional API Idempotency With Node.js and PostgreSQL](https://hackernoon.com/implementing-transactional-api-idempotency-with-nodejs-and-postgresql)
 
 ## AI pisze kod szybciej, niż da się go przejrzeć
 
@@ -56,4 +56,4 @@ Z samego opisu nie wiadomo, jakie metody weryfikacji proponuje autor. To ważne,
 
 **Why do I care:** To dziś jeden z najważniejszych tematów w zespołach. Moim zdaniem odpowiedzią są testy, typy i małe, sprawdzalne zmiany, a nie lepsze czytanie. Czy autor idzie w tę stronę, trzeba sprawdzić w pełnym tekście.
 
-**Link:** [AI Writes Code Faster Than You Can Review It. Now What?](https://hackernoon.com)
+**Link:** [AI Writes Code Faster Than You Can Review It. Now What?](https://hackernoon.com/ai-writes-code-faster-than-you-can-review-it-now-what)

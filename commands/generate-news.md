@@ -44,6 +44,8 @@ Some newsletters use tracking URLs that cannot be resolved to actual article con
 
 - `The Batch` - All links are deeplearning.ai tracking URLs that don't resolve to article content
 
+**This list is closed.** Every other newsletter (including HackerNoon) MUST go through `get_newsletter_links` + `scrape_article` first. Never switch a newsletter to body-only on your own because a previous run did, or to save time. Body is only a fallback when scraping actually failed.
+
 When processing these newsletters:
 
 1. Skip calling `mcp__newsletter-ai__get_newsletter_links`
@@ -114,6 +116,8 @@ When processing these newsletters:
        - Use the bodyText or bodyHtml as content for article generation
        - Mark this as a "body-based" article (different prompt approach)
        - **IMPORTANT**: Extract any URLs from the newsletter body and add them as proper `**Link:**` entries after each topic section
+       - `get_newsletter_body` already resolves click-tracking redirects to real article URLs. Use the URL that sits next to the topic in the body, or match the topic title against `get_newsletter_links` output
+       - **NEVER** use a bare homepage (e.g. `https://hackernoon.com`) or an unresolved tracking URL as a `**Link:**`. If no article URL can be found for a topic, drop that topic
      - If body is NOT available:
        - Display: "✗ Newsletter body not available. Skipping this newsletter."
        - Continue to next newsletter

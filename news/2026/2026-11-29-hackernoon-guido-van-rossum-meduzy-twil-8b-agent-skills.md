@@ -22,7 +22,7 @@ Zajawka nie mówi nic o tym, jak społeczność przeszła na model rady sterują
 
 **Why do I care:** To historia o kosztach scentralizowanej władzy w projekcie open source i o tym, że drobna zmiana składni potrafi uruchomić kryzys. Jako lekcja o zarządzaniu społecznością jest warta przeczytania w całości.
 
-**Link:** [Guido van Rossum: The Rise and Fall of Python's Benevolent Dictator](https://hackernoon.com)
+**Link:** [Guido van Rossum: The Rise and Fall of Python's Benevolent Dictator](https://hackernoon.com/guido-van-rossum-the-rise-and-fall-of-pythons-benevolent-dictator)
 
 ## Meduzy na niebie: fact-check z Alaski i mapa 18 zgłoszeń
 
@@ -39,7 +39,7 @@ To tematy poboczne dla programisty, ale pokazują dobrą praktykę: sprawdzanie 
 
 **Why do I care:** To raczej ciekawostka niż temat inżynierski. Metoda jest jednak ta sama, co przy debugowaniu: najpierw dane, potem hipoteza.
 
-**Link:** [AARO Solved Iraq's Jellyfish as Balloons. Alaska's Jellyfish UFO Still Lacks the Data](https://hackernoon.com)
+**Link:** [AARO Solved Iraq's Jellyfish as Balloons. Alaska's Jellyfish UFO Still Lacks the Data](https://hackernoon.com/aaro-solved-iraqs-jellyfish-as-balloons-alaskas-jellyfish-ufo-still-lacks-the-data)
 
 ## TwIL-8B od webAI
 
@@ -54,7 +54,7 @@ To tematy poboczne dla programisty, ale pokazują dobrą praktykę: sprawdzanie 
 
 **Why do I care:** Modele 8B ciekawią tych, którzy chcą uruchamiać agenta lokalnie. Zanim ktokolwiek je wdroży, potrzebne są wyniki na własnych zadaniach, nie na benchmarkach z opisu.
 
-**Link:** [Meet TwIL-8B, webAI's AI Model for Math, Coding, and Reasoning](https://hackernoon.com)
+**Link:** [Meet TwIL-8B, webAI's AI Model for Math, Coding, and Reasoning](https://hackernoon.com/meet-twil-8b-webais-ai-model-for-math-coding-and-reasoning)
 
 ## 131 umiejętności dla agentów kodujących
 
@@ -69,4 +69,4 @@ To tematy poboczne dla programisty, ale pokazują dobrą praktykę: sprawdzanie 
 
 **Why do I care:** Gotowe umiejętności oszczędzają czas, ale każdą trzeba przeczytać jak kod z cudzego repozytorium. Wybrałbym kilka pasujących do własnego procesu zamiast całej paczki.
 
-**Link:** [131 Agent Skills That Plan, Debug and Review Code Like a Staff Engineer](https://hackernoon.com)
+**Link:** [131 Agent Skills That Plan, Debug and Review Code Like a Staff Engineer](https://hackernoon.com/131-agent-skills-that-plan-debug-and-review-code-like-a-staff-engineer)

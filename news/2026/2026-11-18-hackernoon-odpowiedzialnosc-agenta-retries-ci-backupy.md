@@ -25,4 +25,4 @@ Trzeci tekst dotyczy dwudniowej awarii, która pokazała, że trzymanie hostingu
 
 **Why do I care:** Najbardziej praktyczny jest tekst o retries: śledźcie first-attempt pass rate, bo flaky testy to dług, który rośnie po cichu. Tekst o odpowiedzialności agentów traktuję ostrożnie, bo opisuje tylko prawo USA. Wpisy sponsorowane trzeba czytać z dystansem.
 
-**Link:** [How retries: 3 in Our CI Config Hid a Memory Leak for Four Months](https://hackernoon.com)
+**Link:** [How retries: 3 in Our CI Config Hid a Memory Leak for Four Months](https://hackernoon.com/how-retries-3-in-our-ci-config-hid-a-memory-leak-for-four-months)

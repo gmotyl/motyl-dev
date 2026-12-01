@@ -20,7 +20,7 @@ source_pattern: "HackerNoon"
 
 **Why do I care:** Każdy, kto wysyła dane klientów do hostowanego modelu, powinien mieć warstwę filtrującą i ją mierzyć. Bez wyników trudno ocenić, czy to źródło do wdrożenia, czy tylko do przeczytania.
 
-**Link:** [Can Open-Source PII Filters Protect Documents Sent to LLMs?](https://hackernoon.com)
+**Link:** [Can Open-Source PII Filters Protect Documents Sent to LLMs?](https://hackernoon.com/can-open-source-pii-filters-protect-documents-sent-to-llms)
 
 ## Brakujące dane o zasobach w kolejce podatności
 
@@ -35,7 +35,7 @@ source_pattern: "HackerNoon"
 
 **Why do I care:** To temat bardziej dla zespołów bezpieczeństwa, ale programiści też odczują go w tym, co dostają do naprawy jako pierwsze. Dobry inwentarz zasobów to warunek rozsądnych priorytetów.
 
-**Link:** [What Missing Asset Data Does to a Vulnerability Queue: Lessons from a 100-Seed Test](https://hackernoon.com)
+**Link:** [What Missing Asset Data Does to a Vulnerability Queue: Lessons from a 100-Seed Test](https://hackernoon.com/what-missing-asset-data-does-to-a-vulnerability-queue-lessons-from-a-100-seed-test)
 
 ## Pozostałe teksty dnia
 
@@ -44,10 +44,12 @@ source_pattern: "HackerNoon"
 **Summary:** Newsletter podaje wyłącznie tytuły i autorów. Dołączone jest też 45 umiejętności agenta, które mają zmieniać Claude'a w analityka piszącego SQL i wykresy. Bez treści nie da się niczego ocenić, więc to tylko sygnał, o czym dziś mówi społeczność.
 
 **Key takeaways:**
-- Tytuły dotyczą agentów, prywatnej synchronizacji plików i pracy z Claude Code.
-- Zajawki nie zawierają treści artykułów.
-- Linki prowadzą do strony głównej HackerNoon.
+- [How I Built an AI Executive Assistant That Does the Work of 2.3 People](https://hackernoon.com/how-i-built-an-ai-executive-assistant-that-does-the-work-of-23-people)
+- [Jensen Huang Affair Timeline: Every Date, Interview and Megaspeed Mention From 2024 to Now](https://hackernoon.com/jensen-huang-affair-timeline-every-date-interview-and-megaspeed-mention-from-2024-to-now)
+- [Why I Ditched Google Drive for Syncthing and Tailscale](https://hackernoon.com/why-i-ditched-google-drive-for-syncthing-and-tailscale)
+- [My Claude Code Workflow: Lessons From Rebuilding a Website in Two Days](https://hackernoon.com/my-claude-code-workflow-lessons-from-rebuilding-a-website-in-two-days)
+- [45 Agent Skills Turn Claude Into a Data Analyst That Writes SQL, Runs Stats and Builds Charts](https://hackernoon.com/45-agent-skills-turn-claude-into-a-data-analyst-that-writes-sql-runs-stats-and-builds-charts)
 
 **Why do I care:** Wątek Syncthing z Tailscale to praktyczna alternatywa dla chmury i wart własnego sprawdzenia. Resztę traktuję jako listę lektur na później.
 
-**Link:** [HackerNoon](https://hackernoon.com)
+**Link:** [Why I Ditched Google Drive for Syncthing and Tailscale](https://hackernoon.com/why-i-ditched-google-drive-for-syncthing-and-tailscale)
