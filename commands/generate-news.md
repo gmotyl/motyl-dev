@@ -86,7 +86,7 @@ For a `bodyOnly: true` newsletter:
    - Start one subagent (the `Agent` / `Task` tool, general-purpose) per newsletter name, **at most 4 at a time**; start the next as one finishes
    - Give each subagent, in its prompt: the newsletter name, its UIDs, the config from step 4 (narratorPersona, outputLanguage), the full prompt template text, the newsletter hashtags, and this file's step 5a brief verbatim
    - A subagent writes and saves its own article. It **never** runs git, never calls `mark_newsletters_as_processed`, `prepare_newsletters` or `get_newsletters_count`
-   - Each subagent replies with one line: `{name, uids, file}` or `{name, uids, skipped: <reason>}` (promotional/useless content, or body not available)
+   - Each subagent replies with one line per UID: `{name, uid, file}` or `{name, uid, skipped: <reason>}` (promotional/useless content, or body not available)
    - Display each reply as it lands: "✅ [name] → [file]" or "⏭️ [name] skipped: [reason]"
    - If a subagent fails or replies with nothing usable, leave its UIDs out of step 6 (they come back next run)
 
@@ -110,9 +110,10 @@ For a `bodyOnly: true` newsletter:
      - Keep track of successfully scraped articles (via either method)
 
    **Handle fallback scenario (or body-only mode):**
-   - If ALL links failed to scrape (including agent-browser fallback) OR the newsletter has 0 links OR newsletter is in body-only mode:
+   - Decide this **per UID**: if ALL links of that UID failed to scrape (including agent-browser fallback) OR it has 0 links OR the newsletter is in body-only mode:
      - If not body-only mode: Display: "⚠️ No articles could be scraped. Attempting to use newsletter body as fallback..."
-     - Call `mcp__newsletter-ai__get_newsletter_body` with the newsletter's UID
+     - Call `mcp__newsletter-ai__get_newsletter_body` with that UID
+     - If the MCP refuses the body because some scrapes succeeded, write from the scraped content you have; if it lists links not yet tried, scrape those first
      - If body is available:
        - Display: "✓ Using newsletter body content"
        - Use the bodyText or bodyHtml as content for article generation
@@ -121,8 +122,8 @@ For a `bodyOnly: true` newsletter:
        - `get_newsletter_body` already resolves click-tracking redirects to real article URLs. Use the URL that sits next to the topic in the body, or match the topic title against `get_newsletter_links` output
        - **NEVER** use a bare homepage (e.g. `https://hackernoon.com`) or an unresolved tracking URL as a `**Link:**`. If no article URL can be found for a topic, drop that topic
      - If body is NOT available:
-       - Display: "✗ Newsletter body not available. Skipping this newsletter."
-       - Continue to next newsletter
+       - Display: "✗ Newsletter body not available for UID [uid]."
+       - Report that UID as `skipped: body not available` and continue with the other UIDs
    - Display: "Generating article content..."
    - **Generate article content** using the prompt template:
      - Replace `{NARRATOR_PERSONA}` with config.narratorPersona
@@ -158,14 +159,15 @@ For a `bodyOnly: true` newsletter:
          - Keep English technical terms and proper nouns in English and in the nominative — never inflect them with an apostrophe (no `Claude'a`, `Cursor'a`, `GPT'ka`); let a Polish noun carry the case ("model Claude", "przy pomocy modelu Claude")
          - Do NOT transliterate or polonise English terms in the text (no "Klod", "Kursor", "czat dżi-pi-ti") — pronunciation is handled by the TTS layer
    - Call `mcp__newsletter-ai__save_article` with the generated content and newsletter name
-   - **CRITICAL: Track the newsletter UID that was used for this article generation**
+   - Write **one article per newsletter**, combining the content of all its UIDs
+   - **CRITICAL: Track which UIDs contributed to the article**
    - Display: "✅ Saved article to [filepath]"
 
    **Handle useless/promotional newsletters:**
    - If a newsletter is detected as promotional, sponsored, or contains no substantial content suitable for article generation, report it as skipped with the reason
    - The main agent still marks such newsletters as processed to avoid double processing in future runs
 
-   **Reply** to the main agent with one line: `{name, uids, file}` or `{name, uids, skipped: <reason>}`. Do not commit, push or mark anything.
+   **Reply** to the main agent with **one line per UID**: `{name, uid, file}` or `{name, uid, skipped: <reason>}`. Do not commit, push or mark anything.
 
 6. **Mark processed newsletters as read/deleted**
 
