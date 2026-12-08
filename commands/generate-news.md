@@ -40,7 +40,7 @@ When preparing newsletters:
 
 Body-only is a per-newsletter flag (`bodyOnly`) in the newsletter-ai config, editable in its settings UI. `get_newsletter_links` and `get_newsletters_list` return it for every newsletter. Do not keep or infer your own list.
 
-The newsletter-ai MCP enforces it: `get_newsletter_body` is **refused** for a newsletter that is not `bodyOnly` and has links, until `scrape_article` was tried on its links. It is released only when every attempt failed (or there are no links). A refused body means "scrape the links first", never "skip this newsletter" and never "write from titles". No newsletter with links is a titles-only newsletter: the content is behind the links.
+The newsletter-ai MCP enforces it: `get_newsletter_body` is **refused** for a newsletter that is not `bodyOnly` and has links, until `scrape_article` was tried on **every** one of its links. It is released only when every link was tried and every attempt failed (or there are no links). Scrape all links of a newsletter, not a sample. A refused body means "scrape the links first", never "skip this newsletter" and never "write from titles". No newsletter with links is a titles-only newsletter: the content is behind the links.
 
 For a `bodyOnly: true` newsletter:
 
