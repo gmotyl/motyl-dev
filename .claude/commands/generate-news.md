@@ -1,6 +1,6 @@
 ---
 description: Generate newsletter articles from mailbox
-allowed-tools: ["mcp__newsletter-ai__*", "Skill"]
+allowed-tools: ["mcp__newsletter-ai__*", "Skill", "Agent", "Task"]
 argument-hint: [limit] [pattern]
 ---
 
@@ -38,20 +38,15 @@ When preparing newsletters:
 
 ## Body-Only Newsletters
 
-Some newsletters use tracking URLs that cannot be resolved to actual article content. For these newsletters, skip link extraction entirely and use the newsletter body directly.
+Body-only is a per-newsletter flag (`bodyOnly`) in the newsletter-ai config, editable in its settings UI. `get_newsletter_links` and `get_newsletters_list` return it for every newsletter. Do not keep or infer your own list.
 
-**Newsletters that should use body-only mode:**
+The newsletter-ai MCP enforces it: `get_newsletter_body` is **refused** for a newsletter that is not `bodyOnly` and has links, until `scrape_article` was tried on its links. It is released only when every attempt failed (or there are no links). A refused body means "scrape the links first", never "skip this newsletter" and never "write from titles". No newsletter with links is a titles-only newsletter: the content is behind the links.
 
-- `The Batch` - All links are deeplearning.ai tracking URLs that don't resolve to article content
+For a `bodyOnly: true` newsletter:
 
-**This list is closed.** Every other newsletter (including HackerNoon) MUST go through `get_newsletter_links` + `scrape_article` first. Never switch a newsletter to body-only on your own because a previous run did, or to save time. Body is only a fallback when scraping actually failed.
-
-When processing these newsletters:
-
-1. Skip calling `mcp__newsletter-ai__get_newsletter_links`
-2. Skip the article scraping step entirely
-3. Go directly to `mcp__newsletter-ai__get_newsletter_body`
-4. Use the body content for article generation
+1. Skip the article scraping step entirely
+2. Go directly to `mcp__newsletter-ai__get_newsletter_body`
+3. Use the body content for article generation
 
 **Workflow:**
 
@@ -85,18 +80,25 @@ When processing these newsletters:
    - Call `mcp__newsletter-ai__get_config` to get newsletter-ai MCP config
    - Call `mcp__newsletter-ai__get_prompt_template` to get PROMPT.md
 
-5. **For each newsletter (sequentially, automatically):**
+5. **Dispatch one subagent per newsletter**
 
-   - Display: "Processing newsletter X of Y: [name]..."
+   - Group the prepared UIDs by newsletter name (e.g. two HackerNoon mails → one subagent with both UIDs)
+   - Start one subagent (the `Agent` / `Task` tool, general-purpose) per newsletter name, **at most 4 at a time**; start the next as one finishes
+   - Give each subagent, in its prompt: the newsletter name, its UIDs, the config from step 4 (narratorPersona, outputLanguage), the full prompt template text, the newsletter hashtags, and this file's step 5a brief verbatim
+   - A subagent writes and saves its own article. It **never** runs git, never calls `mark_newsletters_as_processed`, `prepare_newsletters` or `get_newsletters_count`
+   - Each subagent replies with one line: `{name, uids, file}` or `{name, uids, skipped: <reason>}` (promotional/useless content, or body not available)
+   - Display each reply as it lands: "✅ [name] → [file]" or "⏭️ [name] skipped: [reason]"
+   - If a subagent fails or replies with nothing usable, leave its UIDs out of step 6 (they come back next run)
 
-   **Check if newsletter uses body-only mode:**
-   - If newsletter name matches a body-only newsletter (e.g., "The Batch"):
-     - Display: "📋 [name] uses body-only mode (tracking URLs). Fetching body directly..."
-     - Skip link extraction and scraping
-     - Go directly to body retrieval (see body fallback below)
+5a. **Subagent brief: one newsletter (all its UIDs), automatically:**
+
+   - Display: "Processing newsletter: [name]..."
+
+   **Links first, always:**
+   - Call `mcp__newsletter-ai__get_newsletter_links` with the name and each UID
+   - If the result has `bodyOnly: true`: skip scraping and go straight to the body (see body fallback below)
 
    **Standard link extraction (for non-body-only newsletters):**
-   - Call `mcp__newsletter-ai__get_newsletter_links` to get links
    - Display: "Scraping X articles..."
    - For each link (in parallel when possible):
      - Call `mcp__newsletter-ai__scrape_article` to get content
@@ -149,13 +151,15 @@ When processing these newsletters:
    - Display: "✅ Saved article to [filepath]"
 
    **Handle useless/promotional newsletters:**
-   - If a newsletter is detected as promotional, sponsored, or contains no substantial content suitable for article generation, track its UID separately
-   - Such newsletters should still be marked as processed to avoid double processing in future runs
+   - If a newsletter is detected as promotional, sponsored, or contains no substantial content suitable for article generation, report it as skipped with the reason
+   - The main agent still marks such newsletters as processed to avoid double processing in future runs
+
+   **Reply** to the main agent with one line: `{name, uids, file}` or `{name, uids, skipped: <reason>}`. Do not commit, push or mark anything.
 
 6. **Mark processed newsletters as read/deleted**
 
-   - Maintain a list of newsletter UIDs that were successfully used for article generation
-   - Also maintain a list of newsletter UIDs that were processed but deemed useless/promotional
+   - From the subagent replies, collect the UIDs that were used for article generation
+   - Also collect the UIDs reported as skipped for promotional/useless content (not those skipped because the body was unavailable, and not those of failed subagents)
    - Combine both lists to create a comprehensive list of processed newsletter UIDs
    - Call `mcp__newsletter-ai__mark_newsletters_as_processed` with:
      - uids: array of all newsletter UIDs that were processed (both useful and useless newsletters, but not all prepared newsletters)
@@ -185,7 +189,7 @@ When processing these newsletters:
 **Important:**
 
 - **Process automatically without user confirmation** - no prompts between steps
-- Process newsletters one at a time (sequentially)
+- One subagent per newsletter (at most 4 at a time); the main agent only prepares, dispatches, commits, pushes and marks
 - Scrape articles in parallel when possible for speed
 - Respect the user's specified limit
 - Show clear progress indicators for each step
