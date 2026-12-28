@@ -65,6 +65,8 @@ vi.mock('./useWakeLock', () => ({
 }))
 
 const UNITS = ['a', 'b', 'c'].map((ch) => ch.repeat(10))
+/** How many failures in a row the hook retries before it gives the session up. */
+const MAX_RETRIES = 3
 
 let mediaCurrentTime = 0
 let mediaPaused = true
@@ -105,6 +107,15 @@ const emitTimeUpdate = async (currentTime: number) => {
   mediaCurrentTime = currentTime
   await act(async () => {
     currentAudio().dispatchEvent(new Event('timeupdate'))
+    for (let i = 0; i < 6; i += 1) await Promise.resolve()
+  })
+}
+
+/** The element says it ran out of data at `currentTime`; no tick follows. */
+const emitWaiting = async (currentTime: number) => {
+  mediaCurrentTime = currentTime
+  await act(async () => {
+    currentAudio().dispatchEvent(new Event('waiting'))
     for (let i = 0; i < 6; i += 1) await Promise.resolve()
   })
 }
@@ -376,6 +387,92 @@ describe('useTTS reading speed', () => {
     expect(synthesizeSpeech).toHaveBeenCalledTimes(UNITS.length * 2)
     expect(ratesOf(currentAudio())).toEqual([1.5, 1.5])
     expect(fetchSpy).toHaveBeenCalledTimes(UNITS.length)
+  })
+})
+
+describe('useTTS starvation at the reading speed', () => {
+  /**
+   * A starved element's clock stops short of the buffer's end by the sink's
+   * latency, and in media seconds that shortfall grows with the rate. 0.6 s is
+   * a normal stop at 2x and is outside the tolerance at 1x.
+   */
+  const resumeShortOfTheGap = async (rate: number) => {
+    window.localStorage.setItem(TTS_RATE_STORAGE_KEY, String(rate))
+    // Unit 1 never comes; each request for it is failed by hand.
+    const requests: Array<(error: Error) => void> = []
+    vi.mocked(synthesizeSpeech).mockImplementation(async (text: string) => {
+      if (text !== UNITS[1]) return new ArrayBuffer(8)
+      return new Promise<ArrayBuffer>((_, reject) => requests.push(reject))
+    })
+    const failLast = async () => {
+      requests.at(-1)?.(new Error('[test] synthesis failed'))
+      await settle()
+    }
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onError = vi.fn()
+    const { result } = renderHook(() => useTTS('content', { units: UNITS, onError }))
+    await act(async () => {
+      await result.current.play()
+    })
+    await settle()
+    expect(mse.appended).toEqual([0])
+
+    await emitTimeUpdate(5)
+    await emitWaiting(9.4)
+    act(() => result.current.pause())
+    await act(async () => {
+      await result.current.play()
+    })
+    await settle()
+    // The resumed session's own request, and an element with nothing to play.
+    expect(requests).toHaveLength(2)
+    await emitWaiting(9.4)
+    expect(requests).toHaveLength(2)
+    return { result, requests, failLast, onError }
+  }
+
+  it('a resume at the gap retries the failed unit and counts it toward the cap at rate 2', async () => {
+    const { result, requests, failLast, onError } = await resumeShortOfTheGap(2)
+
+    await failLast()
+    expect(requests).toHaveLength(3)
+    expect(result.current.isPlaying).toBe(true)
+    expect(onError).not.toHaveBeenCalled()
+
+    // Every further failure is retried until the cap ends the session.
+    for (let i = 0; i < 10 && onError.mock.calls.length === 0; i += 1) await failLast()
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(requests).toHaveLength(2 + MAX_RETRIES)
+    expect(result.current.isPlaying).toBe(false)
+  })
+
+  it('the same position at rate 1 is outside the tolerance', async () => {
+    const { requests, failLast, onError } = await resumeShortOfTheGap(1)
+
+    await failLast()
+    expect(requests).toHaveLength(2)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('completes the article when the element starves short of the tolerance at rate 2', async () => {
+    window.localStorage.setItem(TTS_RATE_STORAGE_KEY, '2')
+    const onComplete = vi.fn()
+    const { result } = renderHook(() => useTTS('content', { units: UNITS, onComplete }))
+    await act(async () => {
+      await result.current.play()
+    })
+    await waitFor(() => expect(mse.appended).toEqual([0, 1, 2]))
+
+    await emitTimeUpdate(12)
+    await emitTimeUpdate(22)
+    // Twice the shortfall of the rate 1 test, with no tick after it.
+    await emitTimeUpdate(29.4)
+    expect(onComplete).not.toHaveBeenCalled()
+    await emitWaiting(29.5)
+
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    expect(result.current.isPlaying).toBe(false)
+    expect(result.current.progress).toBe(100)
   })
 })
 

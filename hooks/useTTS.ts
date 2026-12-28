@@ -333,9 +333,17 @@ const END_OF_CONTENT_TOLERANCE_SECONDS = 0.1
  * it measures is the one the end-of-content comment warns about: where a
  * starved element's clock stops is a property of the sink, ~0.1 s short on the
  * device that produced the log and more over Bluetooth — exactly the margin
- * 0.1 s would miss. Half a second covers the sink and is still far shorter
- * than any real unit, so a playhead at a unit's first sample cannot be inside
- * it.
+ * 0.1 s would miss.
+ *
+ * The value is for playback at 1x. The sink's latency is wall-clock time and
+ * the reading is in media seconds, so the gap also SCALES WITH THE RATE:
+ * 0.2-0.4 s measured at 1x, 0.45 s and more at 2x. `waitingAtAppendedEnd`
+ * multiplies by the element's rate, and never goes below the 1x value.
+ *
+ * Real units are longer than that even at 2x. A unit that is not can put its
+ * own first sample inside the tolerance, and the start-up `waiting` then reads
+ * as a starvation: the refill skips everything held or in flight, and the
+ * first live tick clears the state.
  */
 const STARVED_AT_END_TOLERANCE_SECONDS = 0.5
 
@@ -1946,9 +1954,10 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
    * drain, so its stored value may still point at a unit the carrier holds.
    */
   const waitingAtAppendedEnd = useCallback(
-    (currentTime: number): boolean => {
+    ({ currentTime, playbackRate }: HTMLMediaElement): boolean => {
       const timeline = getLiveTimeline()
-      if (timeline.end() - currentTime > STARVED_AT_END_TOLERANCE_SECONDS) return false
+      const tolerance = STARVED_AT_END_TOLERANCE_SECONDS * Math.max(1, playbackRate)
+      if (timeline.end() - currentTime > tolerance) return false
       let index = appendCursorRef.current
       while (carrierHasUnit(index) || skippedAppendsRef.current.has(index)) index += 1
       return index < chunksRef.current.length
@@ -2114,7 +2123,7 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
       if (
         starved &&
         starvedRef.current === null &&
-        (lastLiveTickRef.current !== null || waitingAtAppendedEnd(element.currentTime))
+        (lastLiveTickRef.current !== null || waitingAtAppendedEnd(element))
       ) {
         starvedRef.current = { at: element.currentTime }
         logReaderEvent('starved', detailFor(currentChunkIndexRef.current))
