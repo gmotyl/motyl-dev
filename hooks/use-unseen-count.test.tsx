@@ -207,6 +207,29 @@ describe('useUnseenCount', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
+  it('invalidate with nothing mounted drops an answer still on its way', async () => {
+    const old = deferred<Response>()
+    fetchMock.mockReturnValueOnce(old.promise)
+    const first = renderHook(() => store.useUnseenCount(true))
+    first.unmount()
+    store.invalidateUnseenCount()
+    old.resolve(answer(12))
+    await settle()
+    expect(window.sessionStorage.getItem(STORAGE_KEY)).toBeNull()
+
+    fetchMock.mockImplementation(async () => answer(9))
+    const seen: (number | null)[] = []
+    const second = renderHook(() => {
+      const value = store.useUnseenCount(true)
+      seen.push(value)
+      return value
+    })
+    await settle()
+    expect(second.result.current).toBe(9)
+    expect(seen).not.toContain(12)
+    expect(window.sessionStorage.getItem(STORAGE_KEY)).toBe('9')
+  })
+
   it('refetches on tab visible, at most once per minute', async () => {
     const { result } = renderHook(() => store.useUnseenCount(true))
     await settle()

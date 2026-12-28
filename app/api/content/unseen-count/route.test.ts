@@ -5,9 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/auth/auth', () => ({ auth: vi.fn() }))
 vi.mock('@/lib/content/articles', () => ({ getContentPageData: vi.fn() }))
 vi.mock('@/lib/engagement/article-views', () => ({ getUserViewedArticles: vi.fn() }))
+vi.mock('@/lib/db/prisma', () => ({ prisma: { articleView: { findMany: vi.fn() } } }))
 
 import { auth } from '@/lib/auth/auth'
 import { getContentPageData } from '@/lib/content/articles'
+import { prisma } from '@/lib/db/prisma'
 import { getUserViewedArticles } from '@/lib/engagement/article-views'
 import { GET } from './route'
 
@@ -85,6 +87,23 @@ describe('GET /api/content/unseen-count', () => {
       expect(await response.json()).not.toHaveProperty('count')
       expect(response.headers.get('Cache-Control')).toBe('no-store')
     }
+    consoleError.mockRestore()
+  })
+
+  it('answers 500 when the database fails under the real viewed-articles helper', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const actual = await vi.importActual<typeof import('@/lib/engagement/article-views')>(
+      '@/lib/engagement/article-views'
+    )
+    vi.mocked(getUserViewedArticles).mockImplementation(actual.getUserViewedArticles)
+    vi.mocked(prisma.articleView.findMany).mockRejectedValue(new Error('database down'))
+
+    const response = await GET()
+
+    // Proves the failure came through the real helper.
+    expect(prisma.articleView.findMany).toHaveBeenCalledTimes(1)
+    expect(response.status).toBe(500)
+    expect(await response.json()).not.toHaveProperty('count')
     consoleError.mockRestore()
   })
 

@@ -15,11 +15,13 @@ export async function GET() {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403, ...NO_STORE })
     }
 
+    // Without the seen list every item would count as unseen, so a failure must surface.
+    const viewedSlugs = await getUserViewedArticles({ throwOnError: true })
     const { totalItems } = await getContentPageData({
       // Only the total is read, so keep the page slice minimal.
       limit: 1,
       filters: { showUnseen: true },
-      visitedSlugs: new Set(await getUserViewedArticles()),
+      visitedSlugs: new Set(viewedSlugs),
       contentType: 'news',
     })
 

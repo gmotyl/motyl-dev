@@ -45,7 +45,7 @@ Public, edge-cached 30 days (`CDN-Cache-Control: max-age=2592000, stale-while-re
 | `/newsletter/:issue*` | 1800 | SSG via `generateStaticParams` |
 | `/about`, `/privacy`, `/sitemap.xml` | 300 | static |
 
-Private, never cached (`Cache-Control: private, no-store` + `CDN-Cache-Control: no-store`, absent from the Cloudflare allowlist, gated in `middleware.ts`):
+Private, never cached (`Cache-Control: private, no-store` + `CDN-Cache-Control: no-store`, absent from the Cloudflare allowlist). Pages are gated in `middleware.ts`; the API route checks the session itself:
 
 | Route | Guard |
 |---|---|
