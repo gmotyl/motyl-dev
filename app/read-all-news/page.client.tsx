@@ -400,7 +400,8 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
       // The last link chosen wins over a departure still waiting for its marks.
       // One that opens elsewhere, or only scrolls, is not a choice to leave.
       const opensElsewhere = anchor.target === '_blank' || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey
-      if (href && !href.startsWith('#') && !opensElsewhere) departureRef.current = null
+      if (opensElsewhere) return
+      if (href && !href.startsWith('#')) departureRef.current = null
 
       if (scrolledPastSlugs.size === 0) return
       if (!href || href.startsWith('#') || href === window.location.pathname) return
