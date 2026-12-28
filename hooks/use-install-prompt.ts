@@ -24,6 +24,8 @@ if (typeof window !== "undefined") {
     event.preventDefault()
     setOffer(event as BeforeInstallPromptEvent)
   })
+  // Also fires for an install from the browser's own menu, which leaves the offer unused.
+  window.addEventListener("appinstalled", () => setOffer(null))
 }
 
 function subscribe(listener: () => void) {
