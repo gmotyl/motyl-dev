@@ -179,6 +179,12 @@ export interface TTSStopOptions {
    * left running would only keep reading audio this stop is about to release.
    */
   keepElementRunning?: boolean
+  /**
+   * The next `play()` is the page's doing, not the listener's (the reader's
+   * queue re-seat): it goes on with this session's engine and voice, on a
+   * timeline that is rebuilt as usual.
+   */
+  keepSession?: boolean
 }
 
 export interface TTSPlayback extends TTSState {
@@ -200,8 +206,10 @@ export interface TTSPlayback extends TTSState {
   isFullyBuffered: boolean
   /** The engine the current (or last) session speaks with. */
   engine: ReaderEngine
-  /** The OmniVoice voice of an `openai` session; null on Edge, which uses `voice`. */
+  /** The OmniVoice voice of an `openai` session; null on Edge, which uses `sessionVoice`. */
   engineVoice: string | null
+  /** The `voice` option as the current (or last) session took it at its Play; null before one. */
+  sessionVoice: string | null
   /**
    * Edge is speaking although OmniVoice was configured: the probe at Play or a
    * unit mid-session failed. Stays up until the next Play that probes again;
@@ -509,7 +517,15 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
   const animationFrameRef = useRef<number | null>(null)
   const isPlayingRef = useRef(false)
   const currentChunkIndexRef = useRef(0)
+  /**
+   * The Edge voice of the session, taken from the `voice` option at Play: one
+   * chosen while the session runs waits for the next Play. The state mirrors it
+   * for the caller's warm-ahead.
+   */
   const voiceRef = useRef<string | null>(null)
+  const [sessionVoice, setSessionVoice] = useState<string | null>(null)
+  /** The OmniVoice voice of the last session that spoke with one. */
+  const omniVoiceRef = useRef<string | null>(null)
   /**
    * The session engine (see `lib/tts/session-engine`): chosen at Play, moved
    * OmniVoice -> Edge for the rest of the session when a unit fails. The ref is
@@ -525,13 +541,15 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
   }, [])
   /**
    * Whether the next `play()` continues the session that just ended instead
-   * of starting one: set by `stop({ keepElementRunning: true })`, the reader's
-   * section handoff, and cleared by every other end of a session. A
-   * continuation keeps the engine (and its fallback) and sends no probe, so an
-   * auto-advance neither waits for the relay nor walks back onto an OmniVoice
-   * that just failed.
+   * of starting one: set by `stop()` with `keepElementRunning` (the reader's
+   * section handoff) or `keepSession` (its queue re-seat), and cleared by every
+   * other end of a session. A continuation keeps the voice and the engine (and
+   * its fallback) and sends no probe, so an auto-advance neither waits for the
+   * relay nor walks back onto an OmniVoice that just failed.
    */
-  const continuesEngineRef = useRef(false)
+  const continuesSessionRef = useRef(false)
+  /** False while Play is still asking the relay: there is no engine to continue with yet. */
+  const engineChosenRef = useRef(false)
   // Last integer percent emitted to setState, so progress-driven re-renders fire
   // at most ~1/percent instead of on every ~60fps rAF tick (hover flicker fix).
   const lastEmittedPctRef = useRef(-1)
@@ -2308,10 +2326,9 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
     ensureChunks()
 
     // Consumed here, by this session alone: whatever ends it decides anew.
-    const continuing = continuesEngineRef.current
-    continuesEngineRef.current = false
+    const continuing = continuesSessionRef.current
+    continuesSessionRef.current = false
 
-    voiceRef.current = voice || null
     isPlayingRef.current = true
     lastEmittedPctRef.current = -1
     // A new play session starts with a clean failure streak: whatever went wrong
@@ -2346,6 +2363,8 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
     // configured, no probe is sent and nothing here awaits, so a plain Edge
     // Play reaches its first synthesis exactly as before.
     if (!continuing) {
+      engineChosenRef.current = false
+      setSessionVoice(voice || null)
       switchEngine(PLAIN_EDGE)
       const settings = readOmniVoiceSettings()
       // A plain Edge session logs nothing new: its log reads as it always did.
@@ -2376,6 +2395,24 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
           switchEngine({ session: EDGE_FALLBACK_SESSION, voice: null })
           logReaderEvent('session-engine', 'edge (fallback)')
         }
+      }
+      engineChosenRef.current = true
+
+      // A resume in another voice than the one the held audio was made with:
+      // drop that audio, so the unit under the playhead is spoken anew instead
+      // of the old voice reading on to the end of the buffer.
+      const omniVoice = activeEngineRef.current.voice
+      const voiceChanged =
+        omniVoice !== null
+          ? omniVoiceRef.current !== null && omniVoiceRef.current !== omniVoice
+          : voiceRef.current !== (voice || null)
+      voiceRef.current = voice || null
+      if (omniVoice !== null) omniVoiceRef.current = omniVoice
+      if (voiceChanged && (timelineLiveRef.current || bufferCacheRef.current.size > 0)) {
+        loadedUnitIndexRef.current = null
+        pauseOffsetRef.current = 0
+        audioElementRef.current?.removeAttribute('src')
+        rebuildCarrier()
       }
     }
 
@@ -2464,6 +2501,7 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
     onError,
     playChunk,
     prepareUnit,
+    rebuildCarrier,
     refreshFullyBuffered,
     retryWhileStarved,
     switchEngine,
@@ -2483,9 +2521,9 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
   const interrupt = useCallback(
     (pauseElement: boolean) => {
       isPlayingRef.current = false
-      // Every interrupt ends the session for good; only `stop()` with the
-      // element kept running re-arms a continuation, after this.
-      continuesEngineRef.current = false
+      // Every interrupt ends the session for good; only a `stop()` that says so
+      // re-arms a continuation, after this.
+      continuesSessionRef.current = false
       invalidatePendingRequests()
       sessionRef.current = null
       // A starvation is this session's (as is what it had in flight — see
@@ -2581,9 +2619,11 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
     // inert until the next session seats itself, exactly as it is after a
     // running "play from here" interrupt.
     interrupt(!(options?.keepElementRunning === true && getCarrier().kind === 'mse'))
-    // The caller is continuing this reading (the reader's handoff), on either
-    // carrier: the next `play()` keeps the session's engine and sends no probe.
-    continuesEngineRef.current = options?.keepElementRunning === true
+    // The caller is continuing this reading (the reader's handoff or re-seat), on
+    // either carrier: the next `play()` keeps the session's engine and voice.
+    continuesSessionRef.current =
+      engineChosenRef.current &&
+      (options?.keepElementRunning === true || options?.keepSession === true)
 
     chunksRef.current = []
     charCountsRef.current = []
@@ -2672,6 +2712,7 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
     isFullyBuffered,
     engine: activeEngine.session.engine,
     engineVoice: activeEngine.voice,
+    sessionVoice,
     engineFallback: activeEngine.session.fallback,
     rate,
     setRate,

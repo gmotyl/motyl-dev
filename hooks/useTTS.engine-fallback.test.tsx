@@ -12,7 +12,7 @@ import {
   writeOmniVoiceSettings,
 } from '@/lib/tts/omnivoice'
 import { sectionKey, splitIntoSpeechUnits, type SpeechSection } from '@/lib/tts/speech'
-import { DEFAULT_TTS_VOICE } from '@/lib/tts/voices'
+import { DEFAULT_TTS_VOICE, setStoredTtsVoice } from '@/lib/tts/voices'
 import { READER_LOG_FLAG, clearReaderLog, readReaderLog } from '@/lib/reader/diagnostic-log'
 import type { SeamReport } from '@/lib/reader/seam-report'
 
@@ -625,5 +625,154 @@ describe('session engine in the continuous reader', () => {
         .filter(([text, , , priority]) => section1.includes(text as string) && priority === 'play')
         .every(([, engine]) => engine === 'edge')
     ).toBe(true)
+  })
+})
+
+describe('a voice chosen while the continuous reader is mounted', () => {
+  const CHOSEN = 'pl-PL-ZofiaNeural'
+  const items = [makeItem(0), makeItem(1), makeItem(2)]
+
+  /** `[text, voice]` of every request since the last clear. */
+  const spoken = () => requests().map(([text, , voice]) => [text, voice])
+  const voicesUsed = () => Array.from(new Set(requests().map(([, , voice]) => voice)))
+
+  const startReading = async (queue = items) => {
+    const view = renderHook(({ queue: current }) => useContinuousReader(current), {
+      initialProps: { queue },
+    })
+    act(() => view.result.current.play())
+    await waitFor(() => expect(mse.appended).toEqual([0, 1]))
+    await settle()
+    return view
+  }
+
+  it('waits for the next Play, across warm-ahead and the section handoff', async () => {
+    const { result } = await startReading()
+    vi.mocked(synthesizeSpeech).mockClear()
+    act(() => setStoredTtsVoice(CHOSEN))
+    // Long enough for a ladder restarted by the change to have warmed something.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    await emitTimeUpdate(12)
+    await emitTimeUpdate(2 * mse.spanSeconds - 0.05)
+    await waitFor(() => expect(result.current.currentIndex).toBe(1))
+    await waitFor(() => expect(mse.appended).toEqual([0, 1, 2, 3]))
+    // Section 2 warmed ahead from section 1: still the session's voice.
+    await waitFor(() =>
+      expect(spoken()).toEqual(
+        expect.arrayContaining(unitTexts(items[2]).map((text) => [text, DEFAULT_TTS_VOICE]))
+      )
+    )
+    expect(voicesUsed()).toEqual([DEFAULT_TTS_VOICE])
+  })
+
+  it('applies when Play resumes a pause, to the unit under the playhead too', async () => {
+    const { result } = await startReading()
+    await emitTimeUpdate(12)
+    act(() => result.current.pause())
+    act(() => setStoredTtsVoice(CHOSEN))
+    vi.mocked(synthesizeSpeech).mockClear()
+    const sources = mse.created
+
+    act(() => result.current.play())
+    // The audio held in the old voice is dropped: a new timeline, from this unit on.
+    await waitFor(() => expect(mse.created).toBe(sources + 1))
+    await waitFor(() => expect(mse.appended).toEqual([1]))
+    await settle()
+    expect(spoken()[0]).toEqual([unitTexts(items[0])[1], CHOSEN])
+    expect(voicesUsed()).toEqual([CHOSEN])
+    expect(result.current.isPlaying).toBe(true)
+  })
+
+  it('an OmniVoice voice applies when Play resumes a pause', async () => {
+    configureRelay()
+    const { result } = await startReading()
+    await emitTimeUpdate(12)
+    act(() => result.current.pause())
+    act(() => {
+      writeOmniVoiceSettings({ voice: 'marek2' })
+    })
+    vi.mocked(synthesizeSpeech).mockClear()
+
+    // Idle again: what is warmed now is for the next Play.
+    await waitFor(() => expect(requests().length).toBeGreaterThan(0))
+    expect(voicesUsed()).toEqual(['marek2'])
+
+    vi.mocked(synthesizeSpeech).mockClear()
+    act(() => result.current.play())
+    await waitFor(() => expect(mse.appended).toEqual([1]))
+    await settle()
+    expect(spoken()[0]).toEqual([unitTexts(items[0])[1], 'marek2'])
+  })
+
+  it('warms with the chosen voice while paused', async () => {
+    const { result } = await startReading()
+    act(() => result.current.pause())
+    await settle()
+    vi.mocked(synthesizeSpeech).mockClear()
+    act(() => setStoredTtsVoice(CHOSEN))
+    await waitFor(() => expect(requests().length).toBeGreaterThan(0))
+    await settle()
+    expect(voicesUsed()).toEqual([CHOSEN])
+  })
+
+  it('applies to Play from here', async () => {
+    const { result } = await startReading()
+    act(() => setStoredTtsVoice(CHOSEN))
+    vi.mocked(synthesizeSpeech).mockClear()
+    act(() => result.current.playFromHere(2))
+    await waitFor(() => expect(result.current.currentIndex).toBe(2))
+    await waitFor(() => expect(mse.appended).toEqual([0, 1]))
+    expect(voicesUsed()).toEqual([CHOSEN])
+  })
+
+  it('waits when the article being read is marked read and reading moves on', async () => {
+    const { result, rerender } = await startReading()
+    act(() => setStoredTtsVoice(CHOSEN))
+    vi.mocked(synthesizeSpeech).mockClear()
+
+    rerender({ queue: items.slice(1) })
+    await waitFor(() => expect(result.current.currentSlug).toBe('news-1'))
+    await waitFor(() => expect(mse.appended).toEqual([0, 1]))
+    await settle()
+    expect(result.current.isPlaying).toBe(true)
+    expect(voicesUsed()).toEqual([DEFAULT_TTS_VOICE])
+  })
+
+  it('a session moved to Edge speaks with the Edge voice it started with', async () => {
+    configureRelay()
+    omniVoiceServes(unitTexts(items[0]))
+    const { result } = await startReading()
+    act(() => setStoredTtsVoice(CHOSEN))
+
+    await emitTimeUpdate(12)
+    await emitTimeUpdate(2 * mse.spanSeconds - 0.05)
+    await waitFor(() => expect(result.current.currentIndex).toBe(1))
+    await waitFor(() => expect(mse.appended).toEqual([0, 1, 2, 3]))
+    const edge = requests().filter(([, engine]) => engine === 'edge')
+    expect(edge.length).toBeGreaterThan(0)
+    expect(edge.every(([, , voice]) => voice === DEFAULT_TTS_VOICE)).toBe(true)
+  })
+
+  it('a re-seat while the relay is still being asked asks it again', async () => {
+    configureRelay()
+    const first = deferred<boolean>()
+    vi.mocked(probeRelay).mockImplementationOnce(() => first.promise)
+    const { result, rerender } = renderHook(({ queue }) => useContinuousReader(queue), {
+      initialProps: { queue: items },
+    })
+    act(() => result.current.play())
+    await settle()
+
+    rerender({ queue: items.slice(1) })
+    await waitFor(() => expect(mse.appended).toEqual([0, 1]))
+    expect(probeRelay).toHaveBeenCalledTimes(2)
+    expect(
+      requests().filter(([, , , priority]) => priority === 'play').every(([, engine]) => engine === 'openai')
+    ).toBe(true)
+    first.resolve(true)
+    await settle()
   })
 })
