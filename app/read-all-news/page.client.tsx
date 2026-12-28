@@ -15,6 +15,7 @@ import { useContinuousReader, type ScrollHint } from '@/hooks/use-continuous-rea
 import { MarkReadDialog } from '@/components/mark-read-dialog'
 import { SectionVisibilityDialog } from '@/components/article-section-toggle'
 import { useSectionVisibility } from '@/hooks/use-section-visibility'
+import { invalidateUnseenCount } from '@/hooks/use-unseen-count'
 import { Copy, Check, Settings } from 'lucide-react'
 import { formatDate } from '@/lib/utils'
 import { prepareSpeechSections, stripMarkdown, type SpeechSection } from '@/lib/tts/speech'
@@ -31,6 +32,9 @@ interface ReadAllNewsPageProps {
 
 const MAX_DOM_ARTICLES = 12
 
+/** Longest a clicked link waits for the mark-read requests before the page is left. */
+const MARK_WAIT_CAP_MS = 1000
+
 /** How a load-more ended: new items arrived, the server has nothing further, or the request failed. */
 type LoadMoreResult = 'appended' | 'exhausted' | 'failed'
 
@@ -45,6 +49,9 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
   const [hasMore, setHasMore] = useState(initialItems.length < totalItems)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [pendingNavUrl, setPendingNavUrl] = useState<string | null>(null)
+  /** The departure waiting for its marks; null once left, replaced or unmounted. */
+  const departureRef = useRef<object | null>(null)
+  useEffect(() => () => { departureRef.current = null }, [])
   const [sectionToggleOpen, setSectionToggleOpen] = useState(false)
   const [exportState, setExportState] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
 
@@ -274,12 +281,14 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
     localStorage.setItem('visitedArticles', JSON.stringify(merged))
     document.cookie = `visitedArticles=${JSON.stringify(merged)};path=/;max-age=31536000;samesite=lax`
 
-    // Sync to DB if logged in
-    if (session?.user) {
-      for (const slug of slugs) {
-        fetch(`/api/articles/${slug}/view`, { method: 'POST' }).catch(console.error)
-      }
-    }
+    // Sync to DB if logged in. keepalive lets a slow mark outlive the page.
+    const marks = session?.user
+      ? Promise.all(
+          slugs.map((slug) =>
+            fetch(`/api/articles/${slug}/view`, { method: 'POST', keepalive: true }).catch(console.error)
+          )
+        )
+      : null
 
     // Scroll to top instantly FIRST — prevents IntersectionObservers
     // from firing on articles we'd pass during an animated scroll
@@ -297,10 +306,30 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
       return next
     })
 
-    // Navigate if there was a pending URL
-    if (pendingNavUrl) {
-      window.location.href = pendingNavUrl
+    // The count is stale once every mark has settled, whether or not it succeeded.
+    if (!pendingNavUrl) {
+      void marks?.then(invalidateUnseenCount)
+      return
     }
+
+    // A link was clicked: give the marks a moment, so the next page counts
+    // without them, then go. The count is refreshed once: right before leaving,
+    // since the page unloads, or, if this departure was dropped meanwhile and the
+    // app stays alive, when every mark has settled.
+    const departure = {}
+    departureRef.current = departure
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, MARK_WAIT_CAP_MS) })
+    void Promise.race([marks ?? Promise.resolve(), cap]).then(() => {
+      clearTimeout(timer)
+      if (departureRef.current !== departure) {
+        void marks?.then(invalidateUnseenCount)
+        return
+      }
+      departureRef.current = null
+      if (marks) invalidateUnseenCount()
+      window.location.href = pendingNavUrl
+    })
   }, [session, pendingNavUrl])
 
   const handleExport = useCallback(async () => {
@@ -364,12 +393,16 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
   // Intercept navigation clicks
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
-      if (scrolledPastSlugs.size === 0) return
-
       const anchor = (e.target as HTMLElement).closest('a')
       if (!anchor) return
 
       const href = anchor.getAttribute('href')
+      // The last link chosen wins over a departure still waiting for its marks.
+      // One that opens elsewhere, or only scrolls, is not a choice to leave.
+      const opensElsewhere = anchor.target === '_blank' || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey
+      if (href && !href.startsWith('#') && !opensElsewhere) departureRef.current = null
+
+      if (scrolledPastSlugs.size === 0) return
       if (!href || href.startsWith('#') || href === window.location.pathname) return
 
       // Only intercept internal navigation links
@@ -378,6 +411,7 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
 
       e.preventDefault()
       e.stopPropagation()
+      departureRef.current = null
       setPendingNavUrl(href)
       setDialogOpen(true)
     }
@@ -405,10 +439,20 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
           Scroll through unvisited articles. Mark them as read when you're done.
         </p>
 
-        {items.length === 0 ? (
+        {items.length === 0 && hasMore ? (
+          // Everything loaded so far was marked read: the sentinel brings the
+          // rest, the button is the way on when that request failed.
+          <div ref={loadMoreRef} className="flex justify-center py-12">
+            {loading ? (
+              <div className="text-muted-foreground">Loading more...</div>
+            ) : (
+              <Button variant="outline" onClick={() => void fetchMore()}>Load more</Button>
+            )}
+          </div>
+        ) : items.length === 0 ? (
           <div className="text-center py-12">
             <p className="text-muted-foreground text-lg">
-              All caught up! No unvisited news articles.
+              You&apos;re caught up. New issues land around 12:00.
             </p>
             <Button asChild className="mt-4">
               <Link href="/news">Browse all news</Link>
