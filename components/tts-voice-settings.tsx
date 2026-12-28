@@ -1,57 +1,15 @@
 'use client'
 
-import { listVoices, type VoiceInfo } from 'anytts'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
-import { configureOmniVoice, resolveStoredVoice } from '@/lib/tts/client'
-import {
-  OMNIVOICE_PROBE_MS,
-  fetchRelayVoices,
-  isOmniVoiceConfigured,
-  probeRelay,
-  readOmniVoiceSettings,
-  writeOmniVoiceSettings,
-} from '@/lib/tts/omnivoice'
-import {
-  DEFAULT_TTS_ENGINE,
-  DEFAULT_TTS_VOICE,
-  MOTYL_ENGINES,
-  getStoredTtsEngine,
-  readStoredTtsVoice,
-  setStoredTtsEngine,
-  setStoredTtsVoice,
-} from '@/lib/tts/voices'
+import { VoiceOptions } from '@/components/voice-options'
+import { useEdgeVoice, useOmniVoice, type RelayStatus } from '@/hooks/use-voice-setting'
+import { configureOmniVoice } from '@/lib/tts/client'
+import { isOmniVoiceConfigured, writeOmniVoiceSettings } from '@/lib/tts/omnivoice'
+import { MOTYL_ENGINES, setStoredTtsEngine } from '@/lib/tts/voices'
 
 const SELECT_CLASS_NAME =
   'mt-3 min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm'
-
-interface VoiceGroup {
-  label: string
-  voices: VoiceInfo[]
-}
-
-function languageName(language: string): string {
-  try {
-    return new Intl.DisplayNames(['en'], { type: 'language' }).of(language) ?? language
-  } catch {
-    return language
-  }
-}
-
-/** One group per language (locale prefix), in catalog order. */
-function groupByLanguage(voices: VoiceInfo[]): VoiceGroup[] {
-  const groups = new Map<string, VoiceGroup>()
-  for (const voice of voices) {
-    const language = voice.locale.split('-')[0]
-    let group = groups.get(language)
-    if (!group) {
-      group = { label: languageName(language), voices: [] }
-      groups.set(language, group)
-    }
-    group.voices.push(voice)
-  }
-  return [...groups.values()]
-}
 
 interface TtsVoiceSettingsProps {
   /** SuperAdmins get the two-engine card (OmniVoice + Edge fallback). */
@@ -64,32 +22,7 @@ export function TtsVoiceSettings({ isSuperAdmin = false }: TtsVoiceSettingsProps
 
 /** The card everyone else sees: Edge only. */
 function EdgeVoiceSettings() {
-  const [engine, setEngine] = useState(DEFAULT_TTS_ENGINE)
-  const [voice, setVoice] = useState(DEFAULT_TTS_VOICE)
-  const voiceGroups = useMemo(() => groupByLanguage(listVoices(engine)), [engine])
-
-  // Load the saved engine and voice after mount (storage is client-only), and
-  // resolve the voice against that engine's catalog: a stale one falls back,
-  // and the fallback is written back here, never during render.
-  useEffect(() => {
-    const storedEngine = getStoredTtsEngine()
-    const resolved = resolveStoredVoice(storedEngine, readStoredTtsVoice())
-    setEngine(storedEngine)
-    setVoice(resolved.voice)
-    if (resolved.fellBack) setStoredTtsVoice(resolved.voice)
-  }, [])
-
-  const handleEngineChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    const nextEngine = setStoredTtsEngine(event.target.value)
-    // The current voice may not exist in the next engine's catalog.
-    const resolved = resolveStoredVoice(nextEngine, voice)
-    setEngine(nextEngine)
-    setVoice(resolved.fellBack ? setStoredTtsVoice(resolved.voice) : resolved.voice)
-  }
-
-  const handleVoiceChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    setVoice(setStoredTtsVoice(event.target.value))
-  }
+  const { engine, voice, options, setVoice } = useEdgeVoice()
 
   return (
     <div className="rounded-lg bg-muted/30 p-4">
@@ -99,7 +32,7 @@ function EdgeVoiceSettings() {
       <select
         id="tts-engine"
         value={engine}
-        onChange={handleEngineChange}
+        onChange={(event) => setStoredTtsEngine(event.target.value)}
         className={SELECT_CLASS_NAME}
       >
         {MOTYL_ENGINES.map((option) => (
@@ -118,25 +51,15 @@ function EdgeVoiceSettings() {
       <select
         id="tts-voice"
         value={voice}
-        onChange={handleVoiceChange}
+        onChange={(event) => setVoice(event.target.value)}
         aria-describedby="tts-voice-description"
         className={SELECT_CLASS_NAME}
       >
-        {voiceGroups.map((group) => (
-          <optgroup key={group.label} label={group.label}>
-            {group.voices.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </optgroup>
-        ))}
+        <VoiceOptions options={options} />
       </select>
     </div>
   )
 }
-
-type RelayStatus = 'off' | 'not-configured' | 'checking' | 'reachable' | 'unreachable'
 
 const CHIP_BASE_CLASS_NAME = 'rounded-full px-2 py-0.5 text-xs font-medium'
 const CHIP_CLASS_NAMES: Record<RelayStatus, string> = {
@@ -161,107 +84,33 @@ const CHIP_LABELS: Record<RelayStatus, string> = {
  */
 function EngineSettings() {
   const ids = useId()
-  const [loaded, setLoaded] = useState(false)
-  const [enabled, setEnabled] = useState(false)
-  // `relayUrl` is the committed (stored) URL; `relayUrlDraft` is what is typed.
-  const [relayUrl, setRelayUrl] = useState<string | null>(null)
-  const [relayUrlDraft, setRelayUrlDraft] = useState('')
-  const [omniVoice, setOmniVoice] = useState<string | null>(null)
-  const [edgeVoice, setEdgeVoice] = useState(DEFAULT_TTS_VOICE)
-  // The last settled load, keyed by the URL it was for; null voices = unreachable.
-  const [relayLoad, setRelayLoad] = useState<{ url: string; voices: VoiceInfo[] | null } | null>(
-    null
-  )
+  const edge = useEdgeVoice()
+  const omniVoice = useOmniVoice(true)
+  const { settings, status, catalog } = omniVoice
+  const { enabled, relayUrl } = settings
+  // `relayUrl` is the committed (stored) URL; the draft is what is typed, null
+  // when nothing is being edited.
+  const [relayUrlDraft, setRelayUrlDraft] = useState<string | null>(null)
+
   // Set by a Relay URL edit: the next settled load for that URL reconfigures the client.
   const configureFor = useRef<string | null>(null)
-
-  const usableUrl =
-    enabled && relayUrl && isOmniVoiceConfigured({ enabled, relayUrl, voice: null })
-      ? relayUrl
-      : null
-  // Derived, so an answer for a URL that is no longer current never shows.
-  const currentLoad = usableUrl && relayLoad?.url === usableUrl ? relayLoad : null
-  const catalog = currentLoad?.voices ?? null
-  const status: RelayStatus = !enabled
-    ? 'off'
-    : !usableUrl
-      ? 'not-configured'
-      : !currentLoad
-        ? 'checking'
-        : catalog
-          ? 'reachable'
-          : 'unreachable'
-
-  const edgeGroups = useMemo(() => groupByLanguage(listVoices('edge')), [])
-  const omniGroups = useMemo(() => (catalog ? groupByLanguage(catalog) : []), [catalog])
-
   useEffect(() => {
-    const settings = readOmniVoiceSettings()
-    setEnabled(settings.enabled)
-    setRelayUrl(settings.relayUrl)
-    setRelayUrlDraft(settings.relayUrl ?? '')
-    setOmniVoice(settings.voice)
-    const resolved = resolveStoredVoice('edge', readStoredTtsVoice())
-    setEdgeVoice(resolved.voice)
-    if (resolved.fellBack) setStoredTtsVoice(resolved.voice)
-    setLoaded(true)
-  }, [])
-
-  // Probe and load the catalog on mount and whenever the switch or committed URL
-  // changes. /health and /voices run in parallel, and the catalog is aborted
-  // after OMNIVOICE_PROBE_MS, so a relay that hangs on /voices settles as
-  // unreachable. The cleanup aborts the catalog and drops answers for a URL
-  // that is no longer current.
-  useEffect(() => {
-    if (!loaded || !usableUrl) return
-
-    let current = true
-    const url = usableUrl
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), OMNIVOICE_PROBE_MS)
-    const load = async (): Promise<VoiceInfo[] | null> => {
-      const [healthy, voices] = await Promise.all([
-        probeRelay(url),
-        fetchRelayVoices(url, controller.signal).catch(() => null),
-      ])
-      return healthy && voices && voices.length > 0 ? voices : null
-    }
-    void load().then((voices) => {
-      clearTimeout(timer)
-      if (!current) return
-      setRelayLoad({ url, voices })
-      if (configureFor.current === url) {
-        configureFor.current = null
-        // An empty catalog leaves OmniVoice unconfigured in the client.
-        configureOmniVoice({ relayUrl: url, catalog: voices ?? [] })
-      }
-    })
-    return () => {
-      current = false
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [loaded, usableUrl])
-
-  // A saved OmniVoice voice missing from the fetched catalog falls back to the
-  // first catalog voice, written back here and never during render.
-  useEffect(() => {
-    if (!catalog || catalog.length === 0) return
-    if (omniVoice && catalog.some((voice) => voice.id === omniVoice)) return
-    const first = catalog[0].id
-    setOmniVoice(first)
-    writeOmniVoiceSettings({ voice: first })
-  }, [catalog, omniVoice])
+    if (!relayUrl || configureFor.current !== relayUrl) return
+    if (status !== 'reachable' && status !== 'unreachable') return
+    configureFor.current = null
+    // An empty catalog leaves OmniVoice unconfigured in the client.
+    configureOmniVoice({ relayUrl, catalog: catalog ?? [] })
+  }, [relayUrl, status, catalog])
 
   const handleToggle = () => {
-    const next = writeOmniVoiceSettings({ enabled: !enabled })
-    setEnabled(next.enabled)
+    writeOmniVoiceSettings({ enabled: !enabled })
   }
 
   // The URL commits on blur or Enter, so typing does not probe per keystroke.
   const commitRelayUrl = () => {
+    if (relayUrlDraft === null) return
     const next = writeOmniVoiceSettings({ relayUrl: relayUrlDraft })
-    setRelayUrlDraft(next.relayUrl ?? '')
+    setRelayUrlDraft(null)
     if (next.relayUrl === relayUrl) return
     if (next.relayUrl && isOmniVoiceConfigured(next)) {
       configureFor.current = next.relayUrl
@@ -269,18 +118,9 @@ function EngineSettings() {
       configureFor.current = null
       configureOmniVoice(null)
     }
-    setRelayUrl(next.relayUrl)
   }
 
-  const handleOmniVoiceChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    setOmniVoice(writeOmniVoiceSettings({ voice: event.target.value }).voice)
-  }
-
-  const handleEdgeVoiceChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    setEdgeVoice(setStoredTtsVoice(event.target.value))
-  }
-
-  const catalogReady = status === 'reachable' && catalog !== null
+  const catalogReady = status === 'reachable'
   const edgeInUse = status !== 'reachable' && status !== 'checking'
   const titleId = `${ids}-title`
   const omniNameId = `${ids}-omni-name`
@@ -340,7 +180,7 @@ function EngineSettings() {
           autoComplete="off"
           spellCheck={false}
           placeholder="https://spock.example.ts.net"
-          value={relayUrlDraft}
+          value={relayUrlDraft ?? relayUrl ?? ''}
           onChange={(event) => setRelayUrlDraft(event.target.value)}
           onBlur={commitRelayUrl}
           onKeyDown={(event) => {
@@ -357,24 +197,16 @@ function EngineSettings() {
         </span>
         <select
           aria-labelledby={`${omniNameId} ${omniVoiceLabelId}`}
-          value={omniVoice ?? ''}
-          onChange={handleOmniVoiceChange}
+          value={omniVoice.voice ?? ''}
+          onChange={(event) => writeOmniVoiceSettings({ voice: event.target.value })}
           disabled={!catalogReady}
           className={`${SELECT_CLASS_NAME} mt-1 disabled:opacity-60`}
         >
           {catalogReady ? (
-            omniGroups.map((group) => (
-              <optgroup key={group.label} label={group.label}>
-                {group.voices.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))
+            <VoiceOptions options={omniVoice.options} />
           ) : (
-            <option value={omniVoice ?? ''}>
-              {omniVoice ? `${omniVoice} (saved; catalog unavailable)` : 'No voice saved'}
+            <option value={omniVoice.voice ?? ''}>
+              {omniVoice.voice ? `${omniVoice.voice} (saved; catalog unavailable)` : 'No voice saved'}
             </option>
           )}
         </select>
@@ -399,19 +231,11 @@ function EngineSettings() {
         </span>
         <select
           aria-labelledby={`${edgeNameId} ${edgeVoiceLabelId}`}
-          value={edgeVoice}
-          onChange={handleEdgeVoiceChange}
+          value={edge.voice}
+          onChange={(event) => edge.setVoice(event.target.value)}
           className={`${SELECT_CLASS_NAME} mt-1`}
         >
-          {edgeGroups.map((group) => (
-            <optgroup key={group.label} label={group.label}>
-              {group.voices.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
+          <VoiceOptions options={edge.options} />
         </select>
       </div>
 

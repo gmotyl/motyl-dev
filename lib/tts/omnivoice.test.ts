@@ -85,7 +85,7 @@ describe('OmniVoice settings', () => {
     localStorage.setItem(OMNIVOICE_RELAY_URL_KEY, 'not a url')
     expect(isOmniVoiceConfigured(readOmniVoiceSettings())).toBe(false)
 
-    // Unavailable storage never throws: reads fall back, writes are dropped.
+    // Unavailable storage never throws: reads fall back, writes hold for the page.
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('SecurityError')
     })
@@ -98,6 +98,13 @@ describe('OmniVoice settings', () => {
     expect(() => writeOmniVoiceSettings({ enabled: true, relayUrl: 'https://x.ts.net' })).not.toThrow()
     expect(getItem).toHaveBeenCalled()
     expect(setItem).toHaveBeenCalled()
+    expect(readOmniVoiceSettings()).toMatchObject({ enabled: true, relayUrl: 'https://x.ts.net' })
+
+    // Storage that works again takes over.
+    vi.restoreAllMocks()
+    writeOmniVoiceSettings({ enabled: false, relayUrl: null })
+    localStorage.setItem(OMNIVOICE_ENABLED_KEY, '1')
+    expect(readOmniVoiceSettings()).toEqual({ enabled: true, relayUrl: null, voice: null })
   })
 
   it('only https or localhost relay URLs count as configured', () => {
