@@ -64,7 +64,7 @@ export function ReaderControlBar({ error = null, vote, ...controlsProps }: Reade
   return (
     <div
       data-reader-floating
-      className="fixed bottom-16 left-2 right-2 z-40 rounded-xl border border-border bg-background/95 p-2 shadow-2xl backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:bottom-6 sm:left-auto sm:right-4 sm:w-[min(42rem,calc(100vw-2rem))]"
+      className="fixed bottom-16 left-2 right-2 z-40 rounded-xl border border-border bg-background/95 p-2 shadow-2xl backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:left-auto sm:right-4 sm:w-[min(42rem,calc(100vw-2rem))] lg:bottom-6"
     >
       {/* Above the controls: the panel brings its own `mb-2` and no
           positioning, and below them it would push the thumb targets off the

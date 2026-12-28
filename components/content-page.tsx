@@ -93,8 +93,9 @@ export default async function ContentPage({ article, prevArticle, nextArticle }:
       <ArticleScrollHandler />
       <Header />
       {/* News reserves the floating reader bar, including its vote strip
-          (min-h-[52px] + mb-2 gap = 60px over the bare bar's pb-40 / sm:pb-0). */}
-      <main className={`flex-1 container py-10${isNewsArticle ? ' pb-[13.75rem] sm:pb-[3.75rem]' : ''}`}>
+          (min-h-[52px] + mb-2 gap = 60px over the bare bar's pb-40 / lg:pb-0). Below lg that
+          includes the bottom bar the reader bar sits on. */}
+      <main className={`flex-1 container py-10${isNewsArticle ? ' pb-[13.75rem] lg:pb-[3.75rem]' : ''}`}>
         <article className="max-w-3xl mx-auto">
           <Breadcrumb
             items={[

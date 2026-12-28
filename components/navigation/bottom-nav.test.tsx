@@ -1,11 +1,51 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-const mockPathname = vi.fn(() => '/')
+const mockPathname = vi.fn()
+const mockUseSession = vi.fn()
+const mockUseUnseenCount = vi.fn()
 vi.mock('next/navigation', () => ({ usePathname: () => mockPathname() }))
+vi.mock('next-auth/react', () => ({ useSession: () => mockUseSession() }))
+vi.mock('@/hooks/use-unseen-count', () => ({
+  useUnseenCount: (enabled: boolean) => mockUseUnseenCount(enabled),
+}))
 
+import Footer from '@/components/footer'
 import { BottomNav } from './bottom-nav'
+
+type Role = 'visitor' | 'reader' | 'owner'
+
+function renderBar(role: Role, pathname = '/') {
+  mockPathname.mockReturnValue(pathname)
+  mockUseSession.mockReturnValue(
+    role === 'visitor'
+      ? { data: null, status: 'unauthenticated' }
+      : { data: { user: { isSuperAdmin: role === 'owner' } }, status: 'authenticated' }
+  )
+  return render(<BottomNav />)
+}
+
+const bar = () => screen.getByRole('navigation')
+const tabs = () =>
+  within(bar())
+    .getAllByRole('link')
+    .map((link) => [link.textContent, link.getAttribute('href')])
+const readTab = () => screen.getByRole('link', { name: /^Read/ })
+const currentTabs = () =>
+  within(bar())
+    .getAllByRole('link')
+    .filter((link) => link.hasAttribute('aria-current'))
+    .map((link) => link.textContent)
+const indicator = () => bar().querySelector(':scope > div')
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mockPathname.mockReturnValue('/')
+  mockUseSession.mockReturnValue({ data: null, status: 'unauthenticated' })
+  mockUseUnseenCount.mockReturnValue(null)
+})
 
 // NOTE ON SCOPE: these assert the *markup*, not a hydration mismatch. React's
 // hydration check compares `domElement.getAttribute("style")` byte-for-byte
@@ -18,9 +58,7 @@ describe('BottomNav — safe-area padding stays out of the inline style', () => 
   it('carries the safe-area padding as a utility class with a 0px fallback', () => {
     render(<BottomNav />)
 
-    expect(screen.getByRole('navigation')).toHaveClass(
-      'pb-[env(safe-area-inset-bottom,0px)]'
-    )
+    expect(bar()).toHaveClass('pb-[env(safe-area-inset-bottom,0px)]')
   })
 
   it('emits no inline style attribute on the nav in the server HTML', () => {
@@ -31,14 +69,121 @@ describe('BottomNav — safe-area padding stays out of the inline style', () => 
     expect(navTag).not.toContain('style=')
     expect(html).not.toContain('padding-bottom')
   })
+})
 
-  it('still positions the sliding indicator from the active pathname', () => {
-    mockPathname.mockReturnValue('/articles')
-    const { container } = render(<BottomNav />)
+describe('BottomNav — tabs by role', () => {
+  it('owner bottom bar is Home, News, Read, Blog, Me', () => {
+    renderBar('owner')
 
-    // Third of four tabs -> 50% + 12.5% = 62.5% of the bar, minus half its width.
-    expect(container.querySelector('nav > div')).toHaveStyle({
-      left: 'calc(62.5% - 16px)',
-    })
+    expect(tabs()).toEqual([
+      ['Home', '/'],
+      ['News', '/news?unseen=true'],
+      ['Read', '/read-all-news'],
+      ['Blog', '/articles'],
+      ['Me', '/me'],
+    ])
+    // Every tab has its own icon.
+    expect(bar().querySelectorAll('a svg')).toHaveLength(5)
+  })
+
+  it('Read is the primary tab, links to Read all news and shows the unseen count', () => {
+    mockUseUnseenCount.mockReturnValue(12)
+    renderBar('owner')
+
+    expect(mockUseUnseenCount).toHaveBeenLastCalledWith(true)
+    expect(readTab()).toHaveAttribute('href', '/read-all-news')
+    expect(readTab()).toHaveAccessibleName('Read, 12 unread')
+    expect(within(readTab()).getByText('12')).toBeVisible()
+
+    // Raised above the bar and filled; the only tab that is.
+    const raised = bar().querySelectorAll('[data-raised]')
+    expect(raised).toHaveLength(1)
+    expect(readTab()).toContainElement(raised[0] as HTMLElement)
+    expect(raised[0]).toHaveClass('bg-primary', '-mt-6', 'rounded-full')
+  })
+
+  it.each([0, null])('Read has no number at zero or unknown and stays a link (%s)', (count) => {
+    mockUseUnseenCount.mockReturnValue(count)
+    renderBar('owner')
+
+    expect(readTab()).toHaveAccessibleName('Read')
+    expect(readTab()).toHaveAttribute('href', '/read-all-news')
+  })
+
+  it.each(['visitor', 'reader'] as const)(
+    'visitor and reader bottom bar is Home, Newsletter, Blog, Me (%s)',
+    (role) => {
+      renderBar(role)
+
+      expect(tabs()).toEqual([
+        ['Home', '/'],
+        ['Newsletter', '/newsletter'],
+        ['Blog', '/articles'],
+        ['Me', '/me'],
+      ])
+      expect(bar().querySelectorAll('a svg')).toHaveLength(4)
+      expect(mockUseUnseenCount).toHaveBeenLastCalledWith(false)
+    }
+  )
+
+  it('shows the visitor tabs while the session loads', () => {
+    mockUseSession.mockReturnValue({ data: undefined, status: 'loading' })
+    render(<BottomNav />)
+
+    expect(tabs().map(([label]) => label)).toEqual(['Home', 'Newsletter', 'Blog', 'Me'])
+  })
+})
+
+describe('BottomNav — where it shows', () => {
+  it('the bar is hidden from lg up, not from sm', () => {
+    renderBar('visitor')
+
+    expect(bar()).toHaveClass('flex', 'lg:hidden')
+    expect(bar()).not.toHaveClass('sm:hidden')
+  })
+
+  it('page and footer clearance for the bar ends where the bar does', () => {
+    const css = readFileSync('app/globals.css', 'utf8')
+    expect(css).toMatch(/@media \(max-width: 1023px\) \{\s*main \{\s*padding-bottom:/)
+    expect(css).not.toContain('639px')
+
+    // The footer is the last thing on the page, so it is what the bar covers.
+    render(<Footer />)
+    expect(screen.getByRole('contentinfo')).toHaveClass('pb-[5.5rem]', 'lg:pb-8')
+  })
+})
+
+describe('BottomNav — active tab', () => {
+  it.each([
+    // Third of four tabs -> 50% + 12.5%.
+    ['visitor', '/articles', 'Blog', '62.5%'],
+    ['visitor', '/newsletter/2026-w01', 'Newsletter', '37.5%'],
+    // Five tabs: the centre is 50%, neighbours are 20% apart.
+    ['owner', '/', 'Home', '10%'],
+    ['owner', '/news/some-item', 'News', '30%'],
+    ['owner', '/articles/some-post', 'Blog', '70%'],
+    ['owner', '/me', 'Me', '90%'],
+  ] as const)('%s at %s: %s is current and the indicator sits at %s', (role, path, label, left) => {
+    renderBar(role, path)
+
+    expect(currentTabs()).toEqual([label])
+    expect(indicator()).toHaveStyle({ left: `calc(${left} - 16px)` })
+  })
+
+  it('the active indicator skips the Read tab', () => {
+    renderBar('owner', '/read-all-news')
+
+    expect(indicator()).toBeNull()
+    expect(currentTabs()).toEqual([])
+    for (const link of within(bar()).getAllByRole('link')) {
+      expect(link).not.toHaveClass('text-primary')
+    }
+  })
+
+  it('the owner News tab is not active on /newsletter', () => {
+    renderBar('owner', '/newsletter')
+
+    expect(indicator()).toBeNull()
+    expect(currentTabs()).toEqual([])
   })
 })
