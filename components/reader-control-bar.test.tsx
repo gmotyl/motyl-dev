@@ -395,6 +395,60 @@ describe('ReaderControlBar', () => {
       expect(settingsButton()).toHaveFocus()
     })
 
+    it('Escape closes the panel while focus is still on the settings button', async () => {
+      render(<ReaderControlBar {...baseProps} />)
+      await userEvent.click(settingsButton())
+      expect(settingsButton()).toHaveFocus()
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeNull()
+      expect(settingsButton()).toHaveFocus()
+    })
+
+    it('Escape on another control of the bar closes the panel and focuses the settings button', async () => {
+      render(<ReaderControlBar {...baseProps} canPlay />)
+      await userEvent.click(settingsButton())
+      screen.getByRole('button', { name: 'Play' }).focus()
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeNull()
+      expect(settingsButton()).toHaveFocus()
+    })
+
+    it('one Escape inside the panel closes it once', async () => {
+      render(<ReaderControlBar {...baseProps} />)
+      await userEvent.click(settingsButton())
+      within(panel()!).getByRole('button', { name: '1.2×' }).focus()
+      // Closing always focuses the button, so its focus calls count the closes.
+      const focus = vi.spyOn(settingsButton(), 'focus')
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeNull()
+      expect(focus).toHaveBeenCalledTimes(1)
+    })
+
+    it('an Escape used up inside the panel leaves it open', async () => {
+      render(<ReaderControlBar {...baseProps} />)
+      await userEvent.click(settingsButton())
+      const speed = within(panel()!).getByRole('button', { name: '1.2×' })
+      speed.addEventListener('keydown', (event) => event.preventDefault())
+      speed.focus()
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeInTheDocument()
+      expect(speed).toHaveFocus()
+    })
+
+    it('Escape does nothing while the panel is closed', async () => {
+      render(<ReaderControlBar {...baseProps} canPlay />)
+      const play = screen.getByRole('button', { name: 'Play' })
+      play.focus()
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeNull()
+      expect(play).toHaveFocus()
+    })
+
     it('opening the panel does not touch playback', async () => {
       const props = { onPlayPause: vi.fn(), onNext: vi.fn(), onMarkRead: vi.fn(), onRateChange: vi.fn() }
       render(<ReaderControlBar {...baseProps} {...props} isPlaying />)

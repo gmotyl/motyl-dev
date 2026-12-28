@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type KeyboardEvent } from 'react'
 
 import {
   ContinuousReaderControls,
@@ -77,6 +77,13 @@ export function ReaderControlBar({
     // Safari does not focus a button on click, so this is not only for Escape.
     settingsButtonRef.current?.focus()
   }
+  // The panel handles its own Escape, which then bubbles up here. Skipping what
+  // comes from inside it closes once per keypress and leaves its rules to it.
+  const handleBarKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!settingsOpen || event.key !== 'Escape' || event.defaultPrevented) return
+    if (document.getElementById(settingsPanelId)?.contains(event.target as Node)) return
+    closeSettings()
+  }
 
   usePersistedReaderLogParam()
   // Mounted HERE, once, because this bar is the single floating control used by
@@ -89,6 +96,7 @@ export function ReaderControlBar({
     // bar's edge: the tab is on top and would take taps meant for Play.
     <div
       data-reader-floating
+      onKeyDown={handleBarKeyDown}
       className={cn(
         'fixed bottom-[var(--reader-bar-offset)] left-2 right-2 z-40 rounded-xl border border-border bg-background/95 p-2 shadow-2xl backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:left-auto sm:right-4 sm:w-[min(42rem,calc(100vw-2rem))] lg:bottom-6',
         // Anchored at the bottom, the open bar would grow off the top of a short
