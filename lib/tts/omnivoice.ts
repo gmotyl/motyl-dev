@@ -3,6 +3,8 @@ import type { VoiceInfo } from 'anytts'
 export const OMNIVOICE_ENABLED_KEY = 'tts-omnivoice-enabled'
 export const OMNIVOICE_RELAY_URL_KEY = 'tts-omnivoice-relay-url'
 export const OMNIVOICE_VOICE_KEY = 'tts-voice-omnivoice'
+/** Fired on `window` after every write of the OmniVoice settings in this tab. */
+export const OMNIVOICE_CHANGE_EVENT = 'tts-omnivoice-change'
 /** How long a reader session waits for the relay's `/health` before using Edge. */
 export const OMNIVOICE_PROBE_MS = 2000
 
@@ -22,7 +24,13 @@ function getBrowserStorage(): Storage | null {
   }
 }
 
+/** Values storage did not take: they hold for this page, so the next Play still uses them. */
+const unsaved = new Map<string, string | null>()
+
 function readStorage(key: string): string | null {
+  const held = unsaved.get(key)
+  if (held !== undefined) return held
+
   try {
     return getBrowserStorage()?.getItem(key) ?? null
   } catch {
@@ -33,10 +41,13 @@ function readStorage(key: string): string | null {
 function writeStorage(key: string, value: string | null): void {
   try {
     const storage = getBrowserStorage()
-    if (value === null) storage?.removeItem(key)
-    else storage?.setItem(key, value)
+    if (!storage) throw new Error('storage unavailable')
+    if (value === null) storage.removeItem(key)
+    else storage.setItem(key, value)
+    unsaved.delete(key)
   } catch {
-    // Settings remain usable for this render when browser storage is unavailable.
+    // Browser only: on the server a module value would leak between requests.
+    if (typeof window !== 'undefined') unsaved.set(key, value)
   }
 }
 
@@ -72,6 +83,7 @@ export function writeOmniVoiceSettings(patch: Partial<OmniVoiceSettings>): OmniV
     writeStorage(OMNIVOICE_VOICE_KEY, next.voice)
   }
 
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(OMNIVOICE_CHANGE_EVENT))
   return next
 }
 

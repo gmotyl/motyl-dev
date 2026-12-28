@@ -30,7 +30,10 @@ const baseProps = {
   isPlaying: false,
   onPlayPause: vi.fn(),
   onNext: vi.fn(),
-}
+  rate: 1.2,
+  onRateChange: vi.fn(),
+  isSuperAdmin: false,
+} as const
 
 beforeEach(() => {
   // The ring buffer is module-level and survives between tests; the flag lives
@@ -55,6 +58,7 @@ describe('ReaderControlBar', () => {
 
     render(
       <ReaderControlBar
+        {...baseProps}
         isPlaying={false}
         isBuffering={false}
         markReadDisabled={false}
@@ -81,12 +85,20 @@ describe('ReaderControlBar', () => {
 
   it('wrapper is the floating panel (data-reader-floating, fixed bottom on mobile, floating pill on desktop)', () => {
     const { container } = render(
-      <ReaderControlBar isPlaying={false} onPlayPause={vi.fn()} onNext={vi.fn()} />
+      <ReaderControlBar {...baseProps} />
     )
 
     const wrapper = container.querySelector('[data-reader-floating]')
     expect(wrapper).not.toBeNull()
-    expect(wrapper).toHaveClass('fixed', 'bottom-16', 'sm:bottom-6', 'sm:right-4')
+    expect(wrapper).toHaveClass('fixed', 'bottom-[var(--reader-bar-offset)]', 'sm:right-4')
+  })
+
+  it('the reader control bar offsets for the bottom bar below lg', () => {
+    const { container } = render(<ReaderControlBar {...baseProps} />)
+
+    const wrapper = container.querySelector('[data-reader-floating]')
+    expect(wrapper).toHaveClass('bottom-[var(--reader-bar-offset)]', 'lg:bottom-6')
+    expect(wrapper).not.toHaveClass('sm:bottom-6')
   })
 
   it('renders no diagnostic markup while the flag is unset', () => {
@@ -316,5 +328,156 @@ describe('ReaderControlBar', () => {
     expect(bar.querySelector('[data-reader-engine-marker]')).toBeNull()
     expect(playPause()).toHaveClass('min-h-[56px]')
     expect(outsideButton()).toBe(before)
+  })
+
+  describe('reading settings', () => {
+    const link = { url: 'https://example.com/post', title: 'Example post' }
+    const settingsButton = () => screen.getByRole('button', { name: /^Reading settings, speed / })
+    const panel = () => screen.queryByRole('group', { name: 'Reading settings' })
+
+    it('the settings button toggles the panel and reports expanded', async () => {
+      const { container } = render(<ReaderControlBar {...baseProps} />)
+      expect(settingsButton()).toHaveAttribute('aria-expanded', 'false')
+      expect(panel()).toBeNull()
+
+      await userEvent.click(settingsButton())
+      expect(settingsButton()).toHaveAttribute('aria-expanded', 'true')
+      expect(panel()).toBeInTheDocument()
+      expect(settingsButton().getAttribute('aria-controls')).toBe(panel()!.id)
+      // Speed, Voice and the way to the rest, all inside the bar.
+      const bar = container.querySelector('[data-reader-floating]') as HTMLElement
+      expect(bar).toContainElement(panel())
+      const speeds = within(within(panel()!).getByRole('group', { name: 'Speed' })).getAllByRole('button')
+      expect(speeds.map((b) => b.textContent)).toEqual(['0.8×', '1×', '1.2×', '1.5×', '2×'])
+      expect(speeds.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent))
+        .toEqual(['1.2×'])
+      expect(within(panel()!).getByRole('combobox', { name: 'Voice' })).toBeInTheDocument()
+      expect(within(panel()!).getByRole('link', { name: 'All voice settings' })).toHaveAttribute('href', '/me#voice')
+
+      await userEvent.click(settingsButton())
+      expect(settingsButton()).toHaveAttribute('aria-expanded', 'false')
+      expect(panel()).toBeNull()
+      expect(settingsButton()).toHaveFocus()
+    })
+
+    it('the panel sits between the vote strip and the controls', async () => {
+      enableFlag()
+      const { container } = render(
+        <ReaderControlBar
+          {...baseProps}
+          vote={{ heading: 'React 20', link }}
+          error={new Error('no voice')}
+        />
+      )
+      await userEvent.click(settingsButton())
+
+      const inOrder = [
+        container.querySelector('[data-reader-diagnostic]'),
+        container.querySelector('[data-reader-error]'),
+        container.querySelector('[data-reader-vote-strip]'),
+        panel(),
+        screen.getByRole('group', { name: 'Continuous reader controls' }),
+      ] as HTMLElement[]
+      inOrder.slice(1).forEach((element, i) => {
+        expect(
+          inOrder[i].compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy()
+      })
+    })
+
+    it('Escape closes the panel and returns focus to the settings button', async () => {
+      render(<ReaderControlBar {...baseProps} />)
+      await userEvent.click(settingsButton())
+      await userEvent.click(within(panel()!).getByRole('button', { name: '1.2×' }))
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeNull()
+      expect(settingsButton()).toHaveFocus()
+    })
+
+    it('Escape closes the panel while focus is still on the settings button', async () => {
+      render(<ReaderControlBar {...baseProps} />)
+      await userEvent.click(settingsButton())
+      expect(settingsButton()).toHaveFocus()
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeNull()
+      expect(settingsButton()).toHaveFocus()
+    })
+
+    it('Escape on another control of the bar closes the panel and focuses the settings button', async () => {
+      render(<ReaderControlBar {...baseProps} canPlay />)
+      await userEvent.click(settingsButton())
+      screen.getByRole('button', { name: 'Play' }).focus()
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeNull()
+      expect(settingsButton()).toHaveFocus()
+    })
+
+    it('one Escape inside the panel closes it once', async () => {
+      render(<ReaderControlBar {...baseProps} />)
+      await userEvent.click(settingsButton())
+      within(panel()!).getByRole('button', { name: '1.2×' }).focus()
+      // Closing always focuses the button, so its focus calls count the closes.
+      const focus = vi.spyOn(settingsButton(), 'focus')
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeNull()
+      expect(focus).toHaveBeenCalledTimes(1)
+    })
+
+    it('an Escape used up inside the panel leaves it open', async () => {
+      render(<ReaderControlBar {...baseProps} />)
+      await userEvent.click(settingsButton())
+      const speed = within(panel()!).getByRole('button', { name: '1.2×' })
+      speed.addEventListener('keydown', (event) => event.preventDefault())
+      speed.focus()
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeInTheDocument()
+      expect(speed).toHaveFocus()
+    })
+
+    it('Escape does nothing while the panel is closed', async () => {
+      render(<ReaderControlBar {...baseProps} canPlay />)
+      const play = screen.getByRole('button', { name: 'Play' })
+      play.focus()
+
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).toBeNull()
+      expect(play).toHaveFocus()
+    })
+
+    it('opening the panel does not touch playback', async () => {
+      const props = { onPlayPause: vi.fn(), onNext: vi.fn(), onMarkRead: vi.fn(), onRateChange: vi.fn() }
+      render(<ReaderControlBar {...baseProps} {...props} isPlaying />)
+      await userEvent.click(settingsButton())
+      expect(panel()).toHaveTextContent('Applies from the next Play')
+      await userEvent.click(settingsButton())
+      await userEvent.click(settingsButton())
+      await userEvent.click(within(panel()!).getByRole('button', { name: '2×' }))
+      await userEvent.keyboard('{Escape}')
+
+      expect(props.onRateChange.mock.calls).toEqual([[2]])
+      expect(props.onPlayPause).not.toHaveBeenCalled()
+      expect(props.onNext).not.toHaveBeenCalled()
+      expect(props.onMarkRead).not.toHaveBeenCalled()
+    })
+
+    it('the open bar never outgrows the screen: the panel scrolls', async () => {
+      const { container } = render(<ReaderControlBar {...baseProps} />)
+      const bar = container.querySelector('[data-reader-floating]') as HTMLElement
+      expect(bar).not.toHaveClass('flex-col')
+
+      await userEvent.click(settingsButton())
+      expect(bar).toHaveClass(
+        'flex',
+        'flex-col',
+        'max-h-[calc(100dvh-var(--reader-bar-offset)-0.5rem)]',
+        'lg:max-h-[calc(100dvh-2rem)]'
+      )
+      expect(panel()).toHaveClass('overflow-y-auto')
+    })
   })
 })

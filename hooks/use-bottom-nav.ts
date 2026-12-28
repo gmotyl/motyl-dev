@@ -1,27 +1,18 @@
 "use client"
 
 import { usePathname } from "next/navigation"
-import { type LucideIcon } from "lucide-react"
+import type { NavItem } from "@/lib/shell/navigation"
 
-export interface NavItemConfig {
-  href: string
-  icon: LucideIcon
-  label: string
-  /** Custom active matcher. Defaults to prefix match (exact for "/"). */
-  match?: (pathname: string) => boolean
-  badge?: number | string
-}
-
-export function useBottomNav(items: NavItemConfig[]) {
+export function useBottomNav(tabs: NavItem[]) {
   const pathname = usePathname()
 
-  const isItemActive = (item: NavItemConfig): boolean => {
-    if (item.match) return item.match(pathname)
-    const basePath = item.href.split("?")[0]
-    return basePath === "/" ? pathname === "/" : pathname.startsWith(basePath)
+  const isTabActive = (tab: NavItem): boolean => {
+    // The primary tab is an action entry, not a section the indicator rests on.
+    if (tab.tone === "primary") return false
+    const path = tab.href.split(/[?#]/)[0]
+    // Whole segments only: /news must not match /newsletter, nor "/" everything.
+    return pathname === path || pathname.startsWith(`${path}/`)
   }
 
-  const activeIndex = items.findIndex(isItemActive)
-
-  return { activeIndex, isItemActive }
+  return { activeIndex: tabs.findIndex(isTabActive), isTabActive }
 }

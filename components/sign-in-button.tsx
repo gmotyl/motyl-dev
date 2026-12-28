@@ -12,7 +12,7 @@ export function SignInButton() {
       className="gap-2"
     >
       <Github className="h-4 w-4" />
-      <span>Sign In</span>
+      <span>Sign in</span>
     </Button>
   )
 }

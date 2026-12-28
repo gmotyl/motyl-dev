@@ -140,7 +140,7 @@ export function ReaderDiagnosticPanel({ error = null }: ReaderDiagnosticPanelPro
     <section
       data-reader-diagnostic
       aria-label="Reader diagnostic log"
-      className="mb-2 w-full min-w-0 overflow-hidden rounded-lg border border-border bg-background text-foreground"
+      className="mb-2 w-full min-w-0 shrink-0 overflow-hidden rounded-lg border border-border bg-background text-foreground"
     >
       <div className="flex w-full min-w-0 items-stretch gap-1">
         <Button

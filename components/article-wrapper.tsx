@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useMemo } from 'react'
+import { useSession } from 'next-auth/react'
 import { ArticleSectionToggle } from '@/components/article-section-toggle'
 import { ReaderControlBar } from '@/components/reader-control-bar'
 import { MarkdownContent } from '@/components/markdown-content'
@@ -32,6 +33,7 @@ interface ArticleWrapperProps {
 }
 
 export function ArticleWrapper({ article, translatePrompt }: ArticleWrapperProps) {
+  const { data: session } = useSession()
   const isNews = article.itemType === ItemType.News
   const { hiddenSections, toggleSection, isHydrated } = useSectionVisibility()
 
@@ -152,6 +154,9 @@ export function ArticleWrapper({ article, translatePrompt }: ArticleWrapperProps
           onMarkRead={() => undefined}
           error={reader.error}
           vote={vote}
+          rate={reader.rate}
+          onRateChange={reader.setRate}
+          isSuperAdmin={session?.user?.isSuperAdmin === true}
         />
       )}
 

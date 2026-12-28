@@ -26,6 +26,13 @@ vi.mock('@/hooks/use-continuous-reader', () => ({
   },
 }))
 
+vi.mock('next-auth/react', () => ({
+  useSession: () => ({ data: { user: { isSuperAdmin: true } } }),
+}))
+
+const { useVoiceSetting } = vi.hoisted(() => ({ useVoiceSetting: vi.fn() }))
+vi.mock('@/hooks/use-voice-setting', () => ({ useVoiceSetting }))
+
 vi.mock('@/hooks/use-section-visibility', () => ({
   useSectionVisibility: () => ({
     hiddenSections: new Set(),
@@ -58,7 +65,7 @@ vi.mock('@/components/continuous-reader-controls', async (importOriginal) => {
   return {
     ContinuousReaderControls: (props: any) => {
       if (props.engineFallback) return <actual.ContinuousReaderControls {...props} />
-      const { onPlayPause, onNext, onMarkRead, canNext = true, canPlay = true } = props
+      const { onPlayPause, onNext, onMarkRead, onToggleSettings, canNext = true, canPlay = true } = props
       return (
         <div role="group" aria-label="Continuous reader controls">
           <button onClick={onMarkRead} disabled={!onMarkRead}>
@@ -66,6 +73,7 @@ vi.mock('@/components/continuous-reader-controls', async (importOriginal) => {
           </button>
           <button onClick={onPlayPause} disabled={!canPlay}>Play</button>
           <button onClick={onNext} disabled={!canNext}>Next</button>
+          <button onClick={onToggleSettings}>Settings</button>
         </div>
       )
     },
@@ -102,6 +110,8 @@ const makeReaderState = () => ({
   pause: vi.fn(),
   next: vi.fn(),
   playFromHere: vi.fn(),
+  rate: 1.2,
+  setRate: vi.fn(),
 })
 
 const article = (itemType: ItemType, hashtags = ['#en'], content?: string) => ({
@@ -119,6 +129,7 @@ describe('ArticleWrapper', () => {
     latestTTSProps = undefined
     latestStripProps = undefined
     latestMarkdownProps = undefined
+    useVoiceSetting.mockReturnValue({ loaded: true, voice: null, options: [], setVoice: vi.fn() })
     mockUseContinuousReader.mockReset()
     mockUseContinuousReader.mockReturnValue(makeReaderState())
   })
@@ -222,5 +233,19 @@ describe('ArticleWrapper', () => {
     expect(
       screen.getByRole('button', { name: 'Play, reading with Edge: SPOCK did not answer' })
     ).toBeInTheDocument()
+  })
+
+  it("choosing a speed in the bar sets the reader's rate", async () => {
+    const reader = makeReaderState()
+    mockUseContinuousReader.mockReturnValue(reader)
+    render(<ArticleWrapper article={article(ItemType.News)} translatePrompt="prompt" />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('button', { name: '1.2×' })).toHaveAttribute('aria-pressed', 'true')
+    // The voice choices follow the viewer's role.
+    expect(useVoiceSetting).toHaveBeenLastCalledWith(true)
+
+    await userEvent.click(screen.getByRole('button', { name: '1.5×' }))
+    expect(reader.setRate).toHaveBeenCalledExactlyOnceWith(1.5)
   })
 })

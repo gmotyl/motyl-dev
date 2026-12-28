@@ -45,13 +45,14 @@ Public, edge-cached 30 days (`CDN-Cache-Control: max-age=2592000, stale-while-re
 | `/newsletter/:issue*` | 1800 | SSG via `generateStaticParams` |
 | `/about`, `/privacy`, `/sitemap.xml` | 300 | static |
 
-Private, never cached (`Cache-Control: private, no-store` + `CDN-Cache-Control: no-store`, absent from the Cloudflare allowlist, gated in `middleware.ts`):
+Private, never cached (`Cache-Control: private, no-store` + `CDN-Cache-Control: no-store`, absent from the Cloudflare allowlist). Pages are gated in `middleware.ts`; the API route checks the session itself:
 
 | Route | Guard |
 |---|---|
 | `/news`, `/news/:slug*` | `requireSuperAdmin` + middleware session check |
 | `/read-all-news` | middleware session check |
 | `/trending` | `requireSuperAdmin` + middleware; `dynamic = 'force-dynamic'` |
+| `/api/content/unseen-count` | SuperAdmin session check in the route (403, no redirect), so it is deliberately not in `middleware.ts`; `dynamic = 'force-dynamic'` |
 
 `/bookmarks` is session-gated in middleware (redirects to `/` when logged out) but has no `vercel.json` entry and is not on the allowlist — uncached by default.
 

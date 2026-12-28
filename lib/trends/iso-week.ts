@@ -1,6 +1,6 @@
 /**
- * ISO 8601 week key ("YYYY-wWW") for a date, in local time. Pure and free of
- * server imports so client code can share it with `getCurrentWeek()`.
+ * ISO 8601 week key ("YYYY-wWW") for a date, in the runtime's local time.
+ * To name the week a reset archives, use the server's `getCurrentWeek()`.
  */
 export function isoWeekKey(date: Date): string {
   // Thursday of the date's week (weeks start on Monday) decides the ISO year.

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { splitIntoSpeechUnits, type SpeechSection } from '@/lib/tts/speech'
 import { synthesizeSpeech, type ReaderEngine } from '@/lib/tts/client'
+import { OMNIVOICE_CHANGE_EVENT, readOmniVoiceSettings } from '@/lib/tts/omnivoice'
 import { DEFAULT_TTS_VOICE, getStoredTtsVoice, TTS_VOICE_CHANGE_EVENT } from '@/lib/tts/voices'
 import {
   resolveArticleTitle,
@@ -188,7 +189,10 @@ export function useContinuousReader(
   // The section keys of the previously rendered queue, in order — the only way
   // to tell where a removed section used to sit when resolving the fallback.
   const previousKeysRef = useRef<readonly string[]>([])
+  // The stored voices: what the next Play will speak with, not the running
+  // session (see `warmVoice`). The OmniVoice one is tracked only once it changes.
   const [voice, setVoice] = useState<string>(DEFAULT_TTS_VOICE)
+  const [chosenOmniVoice, setChosenOmniVoice] = useState<string | null>(null)
   /**
    * Whether the section about to be handed to `useTTS` continues the timeline
    * the carrier is already playing, rather than starting a new one.
@@ -509,9 +513,14 @@ export function useContinuousReader(
     const syncVoice = () => setVoice(getStoredTtsVoice())
     window.addEventListener(TTS_VOICE_CHANGE_EVENT, syncVoice)
     window.addEventListener('storage', syncVoice)
+    const syncOmniVoice = () => setChosenOmniVoice(readOmniVoiceSettings().voice)
+    window.addEventListener(OMNIVOICE_CHANGE_EVENT, syncOmniVoice)
+    window.addEventListener('storage', syncOmniVoice)
     return () => {
       window.removeEventListener(TTS_VOICE_CHANGE_EVENT, syncVoice)
       window.removeEventListener('storage', syncVoice)
+      window.removeEventListener(OMNIVOICE_CHANGE_EVENT, syncOmniVoice)
+      window.removeEventListener('storage', syncOmniVoice)
     }
   }, [])
 
@@ -691,15 +700,23 @@ export function useContinuousReader(
     resume: playbackResume,
     engine,
     engineVoice,
+    sessionVoice,
     engineFallback,
+    rate,
+    setRate,
   } = playback
 
   // What every warm speaks with: the session engine `useTTS` chose at Play
   // (or moved to Edge mid-session), with that engine's voice, so a warmed
-  // entry is the one the next request asks for. Between sessions it is the
-  // last session's engine; the next Play's probe decides anew. Primitives, so
-  // the ladder below re-runs on a switch and warms on Edge from there.
-  const warmVoice = engine === 'openai' && engineVoice ? engineVoice : voice
+  // entry is the one the next request asks for. While the session runs that is
+  // the voice it started with; a voice chosen meanwhile waits for the next Play.
+  // Between sessions it is the last session's engine with the stored voice; the
+  // next Play's probe decides anew. Primitives, so the ladder below re-runs on a
+  // switch and warms on Edge from there.
+  const sessionRuns = isPlaying || isBuffering || isHandingOff || holdPhase !== 'idle'
+  const edgeWarmVoice = sessionRuns ? (sessionVoice ?? voice) : voice
+  const omniWarmVoice = sessionRuns ? engineVoice : (chosenOmniVoice ?? engineVoice)
+  const warmVoice = engine === 'openai' && omniWarmVoice ? omniWarmVoice : edgeWarmVoice
 
   // The hold's claim on the timeline has done its job once the commit that
   // entered the hold has landed: `useTTS`'s release backstop (an effect of its
@@ -818,7 +835,8 @@ export function useContinuousReader(
     // reset-on-content-change (`ensureChunks` no-ops while chunks exist) and
     // `pause()` retains its chunks by contract, so skipping this would leave a
     // paused reader's next Play speaking the section that was just removed.
-    playbackRef.current?.stop()
+    // Nobody pressed Play, so audio that runs on keeps its engine and voice.
+    playbackRef.current?.stop(wasActive ? { keepSession: true } : undefined)
     setError(null)
 
     // Only a reader that was already playing continues playing. Without this
@@ -1348,11 +1366,14 @@ export function useContinuousReader(
     playFromLine,
     retry,
     engineFallback,
+    rate,
+    setRate,
   }), [
     readerIsPlaying, readerIsBuffering, progress, currentTime, totalEstimatedTime,
     currentChunkIndex, totalChunks, stop, playbackResume, currentIndex,
     currentItem, position, error, play, pause, next, canNext,
     previous, canPrevious, playFromHere, playFromLine, retry, engineFallback,
+    rate, setRate,
   ])
 }
 

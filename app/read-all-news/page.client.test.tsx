@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import ReadAllNewsPage, { READ_ALL_NEWS_CLOSING_LINE } from './page.client'
 import { ItemType } from '@/lib/content/types'
@@ -33,8 +33,11 @@ type ReaderHarness = {
   playFromHere: Mock<(index: number) => void>
   playFromLine: Mock<(sourceSlug: string, line: number) => void>
   complete: ReaderAction
+  rate: number
+  setRate: Mock<(rate: number) => void>
 }
 type MarkReadDialogProps = {
+  open: boolean
   items: Array<{ slug: string; title: string }>
   currentlyReadingSlug?: string | null
   onConfirm: (slugs: string[]) => void
@@ -63,12 +66,20 @@ let intersectionCallback: ((entries: Array<{ isIntersecting: boolean }>) => void
 
 // Hoisted so the module factory below can read it without a TDZ crash.
 const { sessionState } = vi.hoisted(() => ({
-  sessionState: { current: null as { user?: { email: string } } | null },
+  sessionState: { current: null as { user?: { email: string; isSuperAdmin?: boolean } } | null },
 }))
 
 vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: sessionState.current }),
 }))
+
+const { useVoiceSetting } = vi.hoisted(() => ({ useVoiceSetting: vi.fn() }))
+vi.mock('@/hooks/use-voice-setting', () => ({ useVoiceSetting }))
+
+const setRate = vi.fn()
+
+const { invalidateUnseenCount } = vi.hoisted(() => ({ invalidateUnseenCount: vi.fn() }))
+vi.mock('@/hooks/use-unseen-count', () => ({ invalidateUnseenCount }))
 
 vi.mock('@/components/header', () => ({ default: () => <div data-testid="header" /> }))
 vi.mock('@/components/footer', () => ({ default: () => <div data-testid="footer" /> }))
@@ -117,6 +128,8 @@ vi.mock('@/hooks/use-continuous-reader', () => ({
       next: vi.fn(() => (nextMovesEyeOnly ? moveEye() : selectAndPlay(readerIndex + 1))),
       playFromHere: vi.fn((index: number) => selectAndPlay(index)),
       playFromLine: vi.fn(),
+      rate: 1.2,
+      setRate,
       complete: vi.fn(() => selectAndPlay(readerIndex + 1)),
     }
     mockUseContinuousReader.mockReturnValue(latestReaderHarness)
@@ -125,10 +138,11 @@ vi.mock('@/hooks/use-continuous-reader', () => ({
 }))
 
 vi.mock('@/components/continuous-reader-controls', () => ({
-  ContinuousReaderControls: ({ onPlayPause, onNext, onMarkRead, canNext = true, canPlay = true, markReadDisabled = false }: {
+  ContinuousReaderControls: ({ onPlayPause, onNext, onMarkRead, onToggleSettings, canNext = true, canPlay = true, markReadDisabled = false }: {
     onPlayPause: () => void
     onNext: () => void
     onMarkRead?: () => void
+    onToggleSettings: () => void
     canNext?: boolean
     canPlay?: boolean
     markReadDisabled?: boolean
@@ -137,6 +151,7 @@ vi.mock('@/components/continuous-reader-controls', () => ({
       <button onClick={onMarkRead} disabled={markReadDisabled}>Mark read</button>
       <button onClick={onPlayPause} disabled={!canPlay}>Play</button>
       <button onClick={onNext} disabled={!canNext}>Next</button>
+      <button onClick={onToggleSettings}>Settings</button>
     </div>
   ),
 }))
@@ -245,6 +260,9 @@ const items = (count: number, offset = 0) => Array.from({ length: count }, (_, i
   itemType: ItemType.News,
 }))
 
+/** The settings and copy buttons floating above the reader bar. */
+const floatingButtons = () => document.querySelector('[class*="items-end gap-3"]')
+
 // Every section carries its own first external link (plus a second one that
 // must never win), and each article its own source pattern.
 const linkedItems = (count: number) => items(count).map((item, index) => {
@@ -282,6 +300,7 @@ describe('ReadAllNewsPage continuous reader', () => {
     observers.length = 0
     sessionState.current = null
     localStorage.clear()
+    invalidateUnseenCount.mockReset()
     mockUseContinuousReader.mockReset()
     scrollHeadingIntoView.mockReset()
     scrollHeadingIntoView.mockImplementation((el?: HTMLElement | null) => {
@@ -646,10 +665,309 @@ describe('ReadAllNewsPage continuous reader', () => {
 
     expect(JSON.parse(localStorage.getItem('visitedArticles') ?? '[]')).toContain('news-1')
     expect(document.cookie).toContain('visitedArticles')
-    expect(fetchMock).toHaveBeenCalledWith('/api/articles/news-1/view', { method: 'POST' })
+    expect(fetchMock).toHaveBeenCalledWith('/api/articles/news-1/view', { method: 'POST', keepalive: true })
     expect(scrollTo).toHaveBeenCalledWith({ top: 0 })
     expect(screen.queryByText('News 1')).not.toBeInTheDocument()
     expect(screen.getByText('News 2')).toBeInTheDocument()
+  })
+
+  describe('clicking an internal link with an article scrolled past', () => {
+    /** Clicks a link to /blog; tells whether the click got through to it unprevented. */
+    const clickBlog = (init: MouseEventInit = {}, target?: string) => {
+      const reached = vi.fn()
+      render(
+        <>
+          <a
+            href="/blog"
+            target={target}
+            onClick={(event) => {
+              reached(event.defaultPrevented)
+              // jsdom cannot follow a link, so the click ends here.
+              event.preventDefault()
+            }}
+          >
+            Blog
+          </a>
+          <ReadAllNewsPage initialItems={items(2)} totalItems={2} />
+        </>
+      )
+      act(() => scrollPast('news-1'))
+      fireEvent.click(screen.getByRole('link', { name: 'Blog' }), init)
+      return reached
+    }
+
+    it.each([
+      ['Ctrl', { ctrlKey: true }],
+      ['Cmd', { metaKey: true }],
+      ['Shift', { shiftKey: true }],
+      ['Alt', { altKey: true }],
+    ])('leaves a %s-click to the browser', (_key, init) => {
+      const reached = clickBlog(init)
+      expect(latestMarkReadDialogProps?.open).toBe(false)
+      expect(reached.mock.calls).toEqual([[false]])
+    })
+
+    it('leaves a link that opens a new tab to the browser', () => {
+      const reached = clickBlog({}, '_blank')
+      expect(latestMarkReadDialogProps?.open).toBe(false)
+      expect(reached.mock.calls).toEqual([[false]])
+    })
+
+    it('a plain click asks which articles to mark first', () => {
+      const reached = clickBlog()
+      expect(latestMarkReadDialogProps?.open).toBe(true)
+      expect(reached).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('unseen count after mark read', () => {
+    /** One controllable answer per request, in request order. */
+    const deferRequests = () => {
+      const requests: Array<{ resolve: (value: unknown) => void; reject: (error: Error) => void }> = []
+      vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve, reject) => requests.push({ resolve, reject }))))
+      return requests
+    }
+
+    beforeEach(() => {
+      vi.stubGlobal('scrollTo', vi.fn())
+      sessionState.current = { user: { email: 'reader@motyl.dev' } }
+    })
+
+    it('confirming Mark read refreshes the unseen count', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const requests = deferRequests()
+      render(<ReadAllNewsPage initialItems={items(3)} totalItems={3} />)
+
+      act(() => latestMarkReadDialogProps?.onConfirm(['news-1', 'news-2']))
+      expect(requests).toHaveLength(2)
+
+      // One failure and one request still open: too early to ask for a count.
+      await act(async () => requests[0].reject(new Error('offline')))
+      expect(invalidateUnseenCount).not.toHaveBeenCalled()
+
+      await act(async () => requests[1].resolve({ ok: true }))
+      expect(invalidateUnseenCount).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the page only after the marks settled and the count was refreshed', async () => {
+      const requests = deferRequests()
+      const events: string[] = []
+      invalidateUnseenCount.mockImplementation(() => events.push('invalidate'))
+      vi.stubGlobal('location', {
+        pathname: '/read-all-news',
+        origin: 'http://localhost',
+        set href(url: string) { events.push(`navigate:${url}`) },
+      })
+      render(<><a href="/blog">Blog</a><ReadAllNewsPage initialItems={items(2)} totalItems={2} /></>)
+
+      act(() => scrollPast('news-1'))
+      await userEvent.click(screen.getByRole('link', { name: 'Blog' }))
+      act(() => latestMarkReadDialogProps?.onConfirm(['news-1']))
+      expect(events).toEqual([])
+
+      await act(async () => requests[0].resolve({ ok: true }))
+      expect(events).toEqual(['invalidate', 'navigate:/blog'])
+      vi.unstubAllGlobals()
+    })
+
+    it('two successful marks refresh the count once', async () => {
+      const requests = deferRequests()
+      render(<ReadAllNewsPage initialItems={items(3)} totalItems={3} />)
+
+      act(() => latestMarkReadDialogProps?.onConfirm(['news-1', 'news-2']))
+      await act(async () => requests[0].resolve({ ok: true }))
+      await act(async () => requests[1].resolve({ ok: true }))
+      expect(invalidateUnseenCount).toHaveBeenCalledTimes(1)
+    })
+
+    describe('leaving through a link', () => {
+      let events: string[]
+
+      beforeEach(() => {
+        events = []
+        invalidateUnseenCount.mockImplementation(() => events.push('invalidate'))
+        vi.stubGlobal('location', {
+          pathname: '/read-all-news',
+          origin: 'http://localhost',
+          set href(url: string) { events.push(`navigate:${url}`) },
+        })
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      })
+
+      afterEach(() => {
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
+      })
+
+      const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+      const clickLink = (name: string) => fireEvent.click(screen.getByRole('link', { name }))
+
+      /** Three articles, two scrolled past; Blog is clicked and `slugs` are confirmed. */
+      const leaveForBlog = (slugs: string[]) => {
+        const requests = deferRequests()
+        // jsdom cannot follow a link, so a click that gets through ends here.
+        const stay = (event: { preventDefault: () => void }) => event.preventDefault()
+        const view = render(
+          <>
+            <a href="/blog" onClick={stay}>Blog</a>
+            <a href="/me" onClick={stay}>Me</a>
+            <a href="https://example.com" target="_blank" rel="noreferrer" onClick={stay}>Source</a>
+            <ReadAllNewsPage initialItems={items(3)} totalItems={3} />
+          </>
+        )
+        act(() => scrollPast('news-1'))
+        act(() => scrollPast('news-2'))
+        clickLink('Blog')
+        act(() => latestMarkReadDialogProps?.onConfirm(slugs))
+        return { requests, view }
+      }
+
+      it('a hanging mark holds the page for a second at most', async () => {
+        const { requests } = leaveForBlog(['news-1', 'news-2'])
+        await act(async () => requests[0].resolve({ ok: true }))
+        await wait(999)
+        expect(events).toEqual([])
+
+        await wait(1)
+        expect(events).toEqual(['invalidate', 'navigate:/blog'])
+
+        // The mark settling later changes nothing.
+        await act(async () => requests[1].resolve({ ok: true }))
+        expect(events).toEqual(['invalidate', 'navigate:/blog'])
+      })
+
+      it('settled marks leave at once and clear the timer', async () => {
+        const { requests } = leaveForBlog(['news-1', 'news-2'])
+        const timersWaiting = vi.getTimerCount()
+        await act(async () => requests.forEach(({ resolve }) => resolve({ ok: true })))
+        expect(events).toEqual(['invalidate', 'navigate:/blog'])
+        expect(vi.getTimerCount()).toBe(timersWaiting - 1)
+
+        await wait(2000)
+        expect(events).toEqual(['invalidate', 'navigate:/blog'])
+      })
+
+      it('does not navigate once the page is gone, but still refreshes the count', async () => {
+        const { requests, view } = leaveForBlog(['news-1', 'news-2'])
+        view.unmount()
+        await wait(1000)
+        await act(async () => requests.forEach(({ resolve }) => resolve({ ok: true })))
+        expect(events).toEqual(['invalidate'])
+      })
+
+      it('leaving cancelled by another link refreshes the count only once the marks settled', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        const { requests } = leaveForBlog(['news-1', 'news-2'])
+        clickLink('Me')
+        await wait(1000)
+        expect(events).toEqual([])
+
+        // One failure and one request still open: too early to ask for a count.
+        await act(async () => requests[0].reject(new Error('offline')))
+        expect(events).toEqual([])
+
+        await act(async () => requests[1].resolve({ ok: true }))
+        expect(events).toEqual(['invalidate'])
+      })
+
+      it('leaving cancelled by an unmount refreshes the count only once the marks settled', async () => {
+        const { requests, view } = leaveForBlog(['news-1', 'news-2'])
+        view.unmount()
+        await wait(1000)
+        expect(events).toEqual([])
+
+        await act(async () => requests.forEach(({ resolve }) => resolve({ ok: true })))
+        expect(events).toEqual(['invalidate'])
+      })
+
+      it('marks that settle before the cap refresh the count once after leaving was cancelled', async () => {
+        const { requests } = leaveForBlog(['news-1', 'news-2'])
+        clickLink('Me')
+        await act(async () => requests.forEach(({ resolve }) => resolve({ ok: true })))
+        expect(events).toEqual(['invalidate'])
+
+        await wait(1000)
+        expect(events).toEqual(['invalidate'])
+      })
+
+      it('a second link clicked during the wait wins', async () => {
+        leaveForBlog(['news-1', 'news-2'])
+        // Nothing is left to mark, so this click goes straight to the router.
+        clickLink('Me')
+        await wait(1000)
+        expect(events).toEqual([])
+      })
+
+      it('a second link that asks about the remaining articles wins too', async () => {
+        leaveForBlog(['news-1'])
+        clickLink('Me')
+        await wait(1000)
+        expect(events).toEqual([])
+
+        act(() => latestMarkReadDialogProps?.onCancel())
+        expect(events).toEqual(['navigate:/me'])
+      })
+
+      it('a link opened in a new tab does not cancel leaving', async () => {
+        leaveForBlog(['news-1', 'news-2'])
+        clickLink('Source')
+        fireEvent.click(screen.getByRole('link', { name: 'Me' }), { ctrlKey: true })
+        await wait(1000)
+        expect(events).toEqual(['invalidate', 'navigate:/blog'])
+      })
+    })
+
+    it('confirming with nothing selected does not refresh the count', async () => {
+      deferRequests()
+      render(<ReadAllNewsPage initialItems={items(1)} totalItems={1} />)
+      await act(async () => latestMarkReadDialogProps?.onConfirm([]))
+      expect(invalidateUnseenCount).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('empty state', () => {
+    const CAUGHT_UP = "You're caught up. New issues land around 12:00."
+
+    beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
+
+    it('Read All News says you are caught up when nothing is unseen', () => {
+      render(<ReadAllNewsPage initialItems={[]} totalItems={0} />)
+      expect(screen.getByText(CAUGHT_UP)).toBeInTheDocument()
+      expect(screen.queryByText(/All caught up!/)).not.toBeInTheDocument()
+    })
+
+    it('loads the rest instead of claiming caught up when every loaded article was marked', async () => {
+      let resolveFetch: (value: unknown) => void = () => {}
+      vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { resolveFetch = resolve })))
+      render(<ReadAllNewsPage initialItems={items(1)} totalItems={2} />)
+
+      act(() => latestMarkReadDialogProps?.onConfirm(['news-1']))
+      expect(screen.queryByText(CAUGHT_UP)).not.toBeInTheDocument()
+
+      act(() => reachLoadMoreSentinel())
+      expect(screen.getByText('Loading more...')).toBeInTheDocument()
+      expect(screen.queryByText(CAUGHT_UP)).not.toBeInTheDocument()
+
+      await act(async () => resolveFetch({ ok: true, json: async () => ({ items: [] }) }))
+      expect(screen.getByText(CAUGHT_UP)).toBeInTheDocument()
+    })
+
+    it('offers another try, not the caught-up line, when loading the rest failed', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500 })
+      vi.stubGlobal('fetch', fetchMock)
+      render(<ReadAllNewsPage initialItems={items(1)} totalItems={2} />)
+      act(() => latestMarkReadDialogProps?.onConfirm(['news-1']))
+      await act(async () => reachLoadMoreSentinel())
+      expect(screen.queryByText(CAUGHT_UP)).not.toBeInTheDocument()
+
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: async () => ({ items: items(1, 1), currentPage: 1, totalPages: 1 }),
+      })
+      await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      expect(await screen.findByText('News 2')).toBeInTheDocument()
+    })
   })
 
   it('read all news strip targets the section being read', () => {
@@ -666,7 +984,42 @@ describe('ReadAllNewsPage continuous reader', () => {
       patternName: 'pattern-1',
     })
     // The taller bar reserves its strip (52px + 8px gap) on top of the old padding.
-    expect(screen.getByRole('main')).toHaveClass('pb-[15.75rem]')
+    // The bottom bar shows below lg, so --reader-bar-offset ends at lg.
+    expect(screen.getByRole('main')).toHaveClass('pb-[calc(var(--reader-bar-offset)+11.75rem)]', 'lg:pb-[5.75rem]')
+    expect(floatingButtons()).toHaveClass('bottom-[calc(var(--reader-bar-offset)+10.75rem)]', 'lg:bottom-[10.75rem]')
+  })
+
+  it('clears the bottom bar and the reader bar below lg without a vote strip', () => {
+    render(<ReadAllNewsPage initialItems={[]} totalItems={0} />)
+
+    expect(screen.queryByTestId('reader-vote-strip')).not.toBeInTheDocument()
+    expect(screen.getByRole('main')).toHaveClass('pb-[calc(var(--reader-bar-offset)+8rem)]', 'lg:pb-8')
+    expect(floatingButtons()).toHaveClass('bottom-[calc(var(--reader-bar-offset)+7rem)]', 'lg:bottom-[7rem]')
+  })
+
+  it("choosing a speed in the bar sets the reader's rate", async () => {
+    sessionState.current = { user: { email: 'owner@example.com', isSuperAdmin: true } }
+    useVoiceSetting.mockReturnValue({ loaded: true, voice: null, options: [], setVoice: vi.fn() })
+    setRate.mockClear()
+    render(<ReadAllNewsPage initialItems={items(1)} totalItems={1} />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('button', { name: '1.2×' })).toHaveAttribute('aria-pressed', 'true')
+    // The voice choices follow the viewer's role.
+    expect(useVoiceSetting).toHaveBeenLastCalledWith(true)
+
+    await userEvent.click(screen.getByRole('button', { name: '1.5×' }))
+    expect(setRate).toHaveBeenCalledExactlyOnceWith(1.5)
+  })
+
+  it('stacks the reader bar over the floating buttons, so an open panel stays reachable', () => {
+    render(<ReadAllNewsPage initialItems={items(1)} totalItems={1} />)
+
+    // Same z-index: the later element is on top.
+    const bar = document.querySelector('[data-reader-floating]') as HTMLElement
+    expect(bar).toHaveClass('z-40')
+    expect(floatingButtons()).toHaveClass('z-40')
+    expect(floatingButtons()!.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('strip follows a section advance', async () => {

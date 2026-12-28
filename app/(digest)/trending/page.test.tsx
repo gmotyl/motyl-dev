@@ -1,8 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('@/lib/auth/require-super-admin', () => ({ requireSuperAdmin: vi.fn(async () => undefined) }))
-vi.mock('@/lib/trends/trends', () => ({ getHomepageFeed: vi.fn(async () => ({ trendings: [], lastWeekSummary: null })) }))
+vi.mock('@/lib/trends/trends', () => ({
+  getHomepageFeed: vi.fn(async () => ({ trendings: [], lastWeekSummary: null })),
+  getCurrentWeek: vi.fn(async () => '2026-w07'),
+}))
 vi.mock('@/components/trending-list', () => ({ TrendingList: () => <div data-testid="trending-list" /> }))
 
 import TrendingPage, { dynamic } from './page'
@@ -32,6 +36,17 @@ describe('TrendingPage', () => {
     await expect(TrendingPage()).rejects.toThrow('REDIRECT')
     expect(requireSuperAdmin).toHaveBeenCalledWith('/trending')
     expect(getHomepageFeed).not.toHaveBeenCalled()
+  })
+
+  it('Trending header shows the week label and Reset weekly votes', async () => {
+    render(await TrendingPage())
+
+    const header = screen.getByRole('heading', { level: 1, name: 'Trending' }).closest('section')!
+    // The server's getCurrentWeek(), which the reset API archives under too.
+    expect(within(header).getByText('Week 2026-W07')).toBeVisible()
+    expect(within(header).getByRole('button', { name: 'Reset weekly votes' })).toBeEnabled()
+    // The week label alone: the page computes no vote total.
+    expect(header).not.toHaveTextContent(/\d+ votes/)
   })
 
   it('renders the trending list when the feed has items', async () => {

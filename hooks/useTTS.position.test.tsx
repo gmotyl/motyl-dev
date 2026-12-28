@@ -328,6 +328,35 @@ describe('useTTS.readMediaPosition', () => {
     expect(result.current.readMediaPosition()).not.toBeNull()
   })
 
+  it('measures a section started in the middle from the unit it started at', async () => {
+    const { result } = renderHook(() => useTTS('irrelevant content', { units: UNITS }))
+    await act(async () => {
+      await result.current.playFromUnit(1)
+    })
+    await waitFor(() => expect(mse.appended).toEqual([1, 2]))
+    await settle()
+    setClock(14)
+    expect(result.current.readMediaPosition()).toEqual({
+      position: 14,
+      duration: 20,
+      playbackRate: 1,
+    })
+
+    // A jump back to the first unit lands it behind the others, and from then
+    // on the section starts there.
+    await act(async () => {
+      await result.current.playFromUnit(0)
+    })
+    await waitFor(() => expect(mse.appended).toEqual([1, 2, 0]))
+    await settle()
+    setClock(23)
+    expect(result.current.readMediaPosition()).toEqual({
+      position: 3,
+      duration: 10,
+      playbackRate: 1,
+    })
+  })
+
   it('reports nothing on the src-swap carrier', async () => {
     /**
      * iPhone Safari has no MediaSource, and that path has always been coherent:

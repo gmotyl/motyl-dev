@@ -44,10 +44,8 @@ describe('Header component on content pages', () => {
   it('renders desktop navigation links', () => {
     render(<Header />)
 
-    // Both desktop and mobile menus render the same links; use getAllByRole since
-    // jsdom does not implement the inert attribute (which hides the mobile copies).
-    expect(screen.getAllByRole('link', { name: 'About' })[0]).toBeInTheDocument()
-    expect(screen.getAllByRole('link', { name: 'Blog' })[0]).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'About' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Blog' })).toBeInTheDocument()
     // News is superAdminOnly — must be absent for unauthenticated users
     expect(screen.queryByRole('link', { name: 'News' })).toBeNull()
   })
@@ -55,8 +53,8 @@ describe('Header component on content pages', () => {
   it('renders correct hrefs for navigation links', () => {
     render(<Header />)
 
-    const aboutLink = screen.getAllByRole('link', { name: 'About' })[0]
-    const blogLink = screen.getAllByRole('link', { name: 'Blog' })[0]
+    const aboutLink = screen.getByRole('link', { name: 'About' })
+    const blogLink = screen.getByRole('link', { name: 'Blog' })
 
     expect(aboutLink).toHaveAttribute('href', '/about')
     expect(blogLink).toHaveAttribute('href', '/articles')
@@ -81,7 +79,7 @@ describe('Header component on content pages', () => {
       status: 'authenticated',
     })
     render(<Header />)
-    const newsLink = screen.getAllByRole('link', { name: 'News' })[0]
+    const newsLink = screen.getByRole('link', { name: 'News' })
     expect(newsLink).toHaveAttribute('href', '/news?unseen=true')
   })
 })
