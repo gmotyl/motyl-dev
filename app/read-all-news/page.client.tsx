@@ -32,6 +32,9 @@ interface ReadAllNewsPageProps {
 
 const MAX_DOM_ARTICLES = 12
 
+/** Longest a clicked link waits for the mark-read requests before the page is left. */
+const MARK_WAIT_CAP_MS = 1000
+
 /** How a load-more ended: new items arrived, the server has nothing further, or the request failed. */
 type LoadMoreResult = 'appended' | 'exhausted' | 'failed'
 
@@ -46,6 +49,9 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
   const [hasMore, setHasMore] = useState(initialItems.length < totalItems)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [pendingNavUrl, setPendingNavUrl] = useState<string | null>(null)
+  /** The departure waiting for its marks; null once left, replaced or unmounted. */
+  const departureRef = useRef<object | null>(null)
+  useEffect(() => () => { departureRef.current = null }, [])
   const [sectionToggleOpen, setSectionToggleOpen] = useState(false)
   const [exportState, setExportState] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
 
@@ -275,15 +281,14 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
     localStorage.setItem('visitedArticles', JSON.stringify(merged))
     document.cookie = `visitedArticles=${JSON.stringify(merged)};path=/;max-age=31536000;samesite=lax`
 
-    // Sync to DB if logged in; the count is stale once every mark has settled,
-    // whether or not it succeeded.
-    const settled = session?.user
+    // Sync to DB if logged in. keepalive lets a slow mark outlive the page.
+    const marks = session?.user
       ? Promise.all(
           slugs.map((slug) =>
-            fetch(`/api/articles/${slug}/view`, { method: 'POST' }).catch(console.error)
+            fetch(`/api/articles/${slug}/view`, { method: 'POST', keepalive: true }).catch(console.error)
           )
-        ).then(invalidateUnseenCount)
-      : Promise.resolve()
+        )
+      : null
 
     // Scroll to top instantly FIRST — prevents IntersectionObservers
     // from firing on articles we'd pass during an animated scroll
@@ -301,11 +306,26 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
       return next
     })
 
-    // Navigate if there was a pending URL. Leaving earlier would cut the marks
-    // off and carry the old count over to the next page.
-    if (pendingNavUrl) {
-      void settled.then(() => { window.location.href = pendingNavUrl })
+    // The count is stale once every mark has settled, whether or not it succeeded.
+    if (!pendingNavUrl) {
+      void marks?.then(invalidateUnseenCount)
+      return
     }
+
+    // A link was clicked: give the marks a moment, so the next page counts
+    // without them, then go. The count is refreshed once, whichever comes first,
+    // and even if this departure was dropped meanwhile.
+    const departure = {}
+    departureRef.current = departure
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, MARK_WAIT_CAP_MS) })
+    void Promise.race([marks ?? Promise.resolve(), cap]).then(() => {
+      clearTimeout(timer)
+      if (marks) invalidateUnseenCount()
+      if (departureRef.current !== departure) return
+      departureRef.current = null
+      window.location.href = pendingNavUrl
+    })
   }, [session, pendingNavUrl])
 
   const handleExport = useCallback(async () => {
@@ -369,12 +389,16 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
   // Intercept navigation clicks
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
-      if (scrolledPastSlugs.size === 0) return
-
       const anchor = (e.target as HTMLElement).closest('a')
       if (!anchor) return
 
       const href = anchor.getAttribute('href')
+      // The last link chosen wins over a departure still waiting for its marks.
+      // One that opens elsewhere, or only scrolls, is not a choice to leave.
+      const opensElsewhere = anchor.target === '_blank' || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey
+      if (href && !href.startsWith('#') && !opensElsewhere) departureRef.current = null
+
+      if (scrolledPastSlugs.size === 0) return
       if (!href || href.startsWith('#') || href === window.location.pathname) return
 
       // Only intercept internal navigation links
@@ -383,6 +407,7 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
 
       e.preventDefault()
       e.stopPropagation()
+      departureRef.current = null
       setPendingNavUrl(href)
       setDialogOpen(true)
     }

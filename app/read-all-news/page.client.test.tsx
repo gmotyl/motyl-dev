@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import ReadAllNewsPage, { READ_ALL_NEWS_CLOSING_LINE } from './page.client'
 import { ItemType } from '@/lib/content/types'
@@ -653,7 +653,7 @@ describe('ReadAllNewsPage continuous reader', () => {
 
     expect(JSON.parse(localStorage.getItem('visitedArticles') ?? '[]')).toContain('news-1')
     expect(document.cookie).toContain('visitedArticles')
-    expect(fetchMock).toHaveBeenCalledWith('/api/articles/news-1/view', { method: 'POST' })
+    expect(fetchMock).toHaveBeenCalledWith('/api/articles/news-1/view', { method: 'POST', keepalive: true })
     expect(scrollTo).toHaveBeenCalledWith({ top: 0 })
     expect(screen.queryByText('News 1')).not.toBeInTheDocument()
     expect(screen.getByText('News 2')).toBeInTheDocument()
@@ -707,6 +707,118 @@ describe('ReadAllNewsPage continuous reader', () => {
       await act(async () => requests[0].resolve({ ok: true }))
       expect(events).toEqual(['invalidate', 'navigate:/blog'])
       vi.unstubAllGlobals()
+    })
+
+    it('two successful marks refresh the count once', async () => {
+      const requests = deferRequests()
+      render(<ReadAllNewsPage initialItems={items(3)} totalItems={3} />)
+
+      act(() => latestMarkReadDialogProps?.onConfirm(['news-1', 'news-2']))
+      await act(async () => requests[0].resolve({ ok: true }))
+      await act(async () => requests[1].resolve({ ok: true }))
+      expect(invalidateUnseenCount).toHaveBeenCalledTimes(1)
+    })
+
+    describe('leaving through a link', () => {
+      let events: string[]
+
+      beforeEach(() => {
+        events = []
+        invalidateUnseenCount.mockImplementation(() => events.push('invalidate'))
+        vi.stubGlobal('location', {
+          pathname: '/read-all-news',
+          origin: 'http://localhost',
+          set href(url: string) { events.push(`navigate:${url}`) },
+        })
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      })
+
+      afterEach(() => {
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
+      })
+
+      const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+      const clickLink = (name: string) => fireEvent.click(screen.getByRole('link', { name }))
+
+      /** Three articles, two scrolled past; Blog is clicked and `slugs` are confirmed. */
+      const leaveForBlog = (slugs: string[]) => {
+        const requests = deferRequests()
+        // jsdom cannot follow a link, so a click that gets through ends here.
+        const stay = (event: { preventDefault: () => void }) => event.preventDefault()
+        const view = render(
+          <>
+            <a href="/blog" onClick={stay}>Blog</a>
+            <a href="/me" onClick={stay}>Me</a>
+            <a href="https://example.com" target="_blank" rel="noreferrer" onClick={stay}>Source</a>
+            <ReadAllNewsPage initialItems={items(3)} totalItems={3} />
+          </>
+        )
+        act(() => scrollPast('news-1'))
+        act(() => scrollPast('news-2'))
+        clickLink('Blog')
+        act(() => latestMarkReadDialogProps?.onConfirm(slugs))
+        return { requests, view }
+      }
+
+      it('a hanging mark holds the page for a second at most', async () => {
+        const { requests } = leaveForBlog(['news-1', 'news-2'])
+        await act(async () => requests[0].resolve({ ok: true }))
+        await wait(999)
+        expect(events).toEqual([])
+
+        await wait(1)
+        expect(events).toEqual(['invalidate', 'navigate:/blog'])
+
+        // The mark settling later changes nothing.
+        await act(async () => requests[1].resolve({ ok: true }))
+        expect(events).toEqual(['invalidate', 'navigate:/blog'])
+      })
+
+      it('settled marks leave at once and clear the timer', async () => {
+        const { requests } = leaveForBlog(['news-1', 'news-2'])
+        const timersWaiting = vi.getTimerCount()
+        await act(async () => requests.forEach(({ resolve }) => resolve({ ok: true })))
+        expect(events).toEqual(['invalidate', 'navigate:/blog'])
+        expect(vi.getTimerCount()).toBe(timersWaiting - 1)
+
+        await wait(2000)
+        expect(events).toEqual(['invalidate', 'navigate:/blog'])
+      })
+
+      it('does not navigate once the page is gone, but still refreshes the count', async () => {
+        const { requests, view } = leaveForBlog(['news-1', 'news-2'])
+        view.unmount()
+        await wait(1000)
+        await act(async () => requests.forEach(({ resolve }) => resolve({ ok: true })))
+        expect(events).toEqual(['invalidate'])
+      })
+
+      it('a second link clicked during the wait wins', async () => {
+        leaveForBlog(['news-1', 'news-2'])
+        // Nothing is left to mark, so this click goes straight to the router.
+        clickLink('Me')
+        await wait(1000)
+        expect(events).toEqual(['invalidate'])
+      })
+
+      it('a second link that asks about the remaining articles wins too', async () => {
+        leaveForBlog(['news-1'])
+        clickLink('Me')
+        await wait(1000)
+        expect(events).toEqual(['invalidate'])
+
+        act(() => latestMarkReadDialogProps?.onCancel())
+        expect(events).toEqual(['invalidate', 'navigate:/me'])
+      })
+
+      it('a link opened in a new tab does not cancel leaving', async () => {
+        leaveForBlog(['news-1', 'news-2'])
+        clickLink('Source')
+        fireEvent.click(screen.getByRole('link', { name: 'Me' }), { ctrlKey: true })
+        await wait(1000)
+        expect(events).toEqual(['invalidate', 'navigate:/blog'])
+      })
     })
 
     it('confirming with nothing selected does not refresh the count', async () => {
