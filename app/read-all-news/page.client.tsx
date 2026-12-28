@@ -313,17 +313,21 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
     }
 
     // A link was clicked: give the marks a moment, so the next page counts
-    // without them, then go. The count is refreshed once, whichever comes first,
-    // and even if this departure was dropped meanwhile.
+    // without them, then go. The count is refreshed once: right before leaving,
+    // since the page unloads, or, if this departure was dropped meanwhile and the
+    // app stays alive, when every mark has settled.
     const departure = {}
     departureRef.current = departure
     let timer: ReturnType<typeof setTimeout> | undefined
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, MARK_WAIT_CAP_MS) })
     void Promise.race([marks ?? Promise.resolve(), cap]).then(() => {
       clearTimeout(timer)
-      if (marks) invalidateUnseenCount()
-      if (departureRef.current !== departure) return
+      if (departureRef.current !== departure) {
+        void marks?.then(invalidateUnseenCount)
+        return
+      }
       departureRef.current = null
+      if (marks) invalidateUnseenCount()
       window.location.href = pendingNavUrl
     })
   }, [session, pendingNavUrl])

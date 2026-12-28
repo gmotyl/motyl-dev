@@ -794,22 +794,57 @@ describe('ReadAllNewsPage continuous reader', () => {
         expect(events).toEqual(['invalidate'])
       })
 
+      it('leaving cancelled by another link refreshes the count only once the marks settled', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        const { requests } = leaveForBlog(['news-1', 'news-2'])
+        clickLink('Me')
+        await wait(1000)
+        expect(events).toEqual([])
+
+        // One failure and one request still open: too early to ask for a count.
+        await act(async () => requests[0].reject(new Error('offline')))
+        expect(events).toEqual([])
+
+        await act(async () => requests[1].resolve({ ok: true }))
+        expect(events).toEqual(['invalidate'])
+      })
+
+      it('leaving cancelled by an unmount refreshes the count only once the marks settled', async () => {
+        const { requests, view } = leaveForBlog(['news-1', 'news-2'])
+        view.unmount()
+        await wait(1000)
+        expect(events).toEqual([])
+
+        await act(async () => requests.forEach(({ resolve }) => resolve({ ok: true })))
+        expect(events).toEqual(['invalidate'])
+      })
+
+      it('marks that settle before the cap refresh the count once after leaving was cancelled', async () => {
+        const { requests } = leaveForBlog(['news-1', 'news-2'])
+        clickLink('Me')
+        await act(async () => requests.forEach(({ resolve }) => resolve({ ok: true })))
+        expect(events).toEqual(['invalidate'])
+
+        await wait(1000)
+        expect(events).toEqual(['invalidate'])
+      })
+
       it('a second link clicked during the wait wins', async () => {
         leaveForBlog(['news-1', 'news-2'])
         // Nothing is left to mark, so this click goes straight to the router.
         clickLink('Me')
         await wait(1000)
-        expect(events).toEqual(['invalidate'])
+        expect(events).toEqual([])
       })
 
       it('a second link that asks about the remaining articles wins too', async () => {
         leaveForBlog(['news-1'])
         clickLink('Me')
         await wait(1000)
-        expect(events).toEqual(['invalidate'])
+        expect(events).toEqual([])
 
         act(() => latestMarkReadDialogProps?.onCancel())
-        expect(events).toEqual(['invalidate', 'navigate:/me'])
+        expect(events).toEqual(['navigate:/me'])
       })
 
       it('a link opened in a new tab does not cancel leaving', async () => {
