@@ -28,12 +28,15 @@ export function readStorage(key: string): string | null {
   }
 }
 
-/** Writes a browser preference; a no-op when storage is unavailable. */
-export function writeStorage(key: string, value: string): void {
+/** Writes a browser preference; false, and nothing else, when storage is unavailable. */
+export function writeStorage(key: string, value: string): boolean {
   try {
-    getBrowserStorage()?.setItem(key, value)
+    const storage = getBrowserStorage()
+    storage?.setItem(key, value)
+    return storage !== null
   } catch {
     // Preferences remain usable when browser storage is unavailable.
+    return false
   }
 }
 
@@ -54,9 +57,12 @@ function isCatalogVoice(engine: string, value: string | null): value is string {
   return value !== null && listVoices(engine).some((voice) => voice.id === value)
 }
 
-/** The raw stored voice id, unchecked — for the settings card's `resolveVoice` pass. */
+/** A chosen voice storage did not take: it holds for this page, so the next Play still uses it. */
+let unsavedVoice: string | null = null
+
+/** The raw stored voice id, unchecked — for the `resolveStoredVoice` pass of the voice setting. */
 export function readStoredTtsVoice(): string | null {
-  return readStorage(TTS_VOICE_STORAGE_KEY)
+  return unsavedVoice ?? readStorage(TTS_VOICE_STORAGE_KEY)
 }
 
 export function getStoredTtsEngine(): string {
@@ -64,10 +70,16 @@ export function getStoredTtsEngine(): string {
   return isKnownEngine(stored) ? stored : DEFAULT_TTS_ENGINE
 }
 
+/** Tells every mounted reader of the voice, or of its engine, to read it again. */
+function notifyVoiceChange(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(TTS_VOICE_CHANGE_EVENT))
+}
+
 export function setStoredTtsEngine(value: string): string {
   if (!isKnownEngine(value)) return getStoredTtsEngine()
 
   writeStorage(TTS_ENGINE_STORAGE_KEY, value)
+  notifyVoiceChange()
   return value
 }
 
@@ -85,11 +97,7 @@ export function getStoredTtsVoice(): TtsVoice {
 export function setStoredTtsVoice(value: string): TtsVoice {
   if (!isCatalogVoice(getStoredTtsEngine(), value)) return getStoredTtsVoice()
 
-  writeStorage(TTS_VOICE_STORAGE_KEY, value)
-
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event(TTS_VOICE_CHANGE_EVENT))
-  }
-
+  unsavedVoice = writeStorage(TTS_VOICE_STORAGE_KEY, value) ? null : value
+  notifyVoiceChange()
   return value
 }
