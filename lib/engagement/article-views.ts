@@ -61,8 +61,11 @@ export async function markArticleAsViewed(slug: string): Promise<ArticleView> {
   }
 }
 
-// Get all viewed article slugs for the current user
-export async function getUserViewedArticles(): Promise<string[]> {
+// Get all viewed article slugs for the current user.
+// A database error reads as "nothing viewed" unless the caller opts in to it.
+export async function getUserViewedArticles(
+  { throwOnError = false }: { throwOnError?: boolean } = {}
+): Promise<string[]> {
   const session = await auth()
   if (!session?.user?.id) {
     return []
@@ -88,6 +91,7 @@ export async function getUserViewedArticles(): Promise<string[]> {
 
     return views.map((v) => v.articleSlug)
   } catch (error) {
+    if (throwOnError) throw error
     console.error('Database error in getUserViewedArticles:', error)
     return []
   }
