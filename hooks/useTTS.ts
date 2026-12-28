@@ -340,12 +340,18 @@ const END_OF_CONTENT_TOLERANCE_SECONDS = 0.1
  * 0.2-0.4 s measured at 1x, 0.45 s and more at 2x. `waitingAtAppendedEnd`
  * multiplies by the element's rate, and never goes below the 1x value.
  *
- * Real units are longer than that even at 2x. A unit that is not can put its
- * own first sample inside the tolerance, and the start-up `waiting` then reads
- * as a starvation: the refill skips everything held or in flight, and the
- * first live tick clears the state.
+ * The scaled window is only for a playhead past its unit's start. A short last
+ * appended unit (up to 1 s at 2x) has its own first sample inside that window,
+ * and the `waiting` every start produces would read as a starvation. That is
+ * not harmless: until the first live tick clears the state, every failed
+ * synthesis counts toward the failure cap, and a few quick ones end the session
+ * while the unit still plays. At the start the 1x value holds, so only a unit
+ * of half a second or less is still exposed.
  */
 const STARVED_AT_END_TOLERANCE_SECONDS = 0.5
+
+/** How far past a unit's first sample a browser may report a start there. */
+const UNIT_START_EPSILON_SECONDS = 0.05
 
 export function useTTS(content: string, options: UseTTSOptions = {}) {
   const { voice, units, continueTimeline, onProgress, onComplete, onError } = options
@@ -1956,7 +1962,11 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
   const waitingAtAppendedEnd = useCallback(
     ({ currentTime, playbackRate }: HTMLMediaElement): boolean => {
       const timeline = getLiveTimeline()
-      const tolerance = STARVED_AT_END_TOLERANCE_SECONDS * Math.max(1, playbackRate)
+      const unitStart = timeline.startOf(currentChunkIndexRef.current)
+      const atUnitStart =
+        unitStart !== null && currentTime <= unitStart + UNIT_START_EPSILON_SECONDS
+      const tolerance =
+        STARVED_AT_END_TOLERANCE_SECONDS * (atUnitStart ? 1 : Math.max(1, playbackRate))
       if (timeline.end() - currentTime > tolerance) return false
       let index = appendCursorRef.current
       while (carrierHasUnit(index) || skippedAppendsRef.current.has(index)) index += 1
@@ -2118,8 +2128,9 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
       // not hold. A session seated AT the gap — a resume after a pause there —
       // has no tick behind it and never gets one (its clock is stopped), so
       // without this leg nothing would ever ask for the unit again. A start
-      // cannot pass it: the playhead is then at the new unit's first sample,
-      // a whole unit short of the timeline's end.
+      // does not pass it: the playhead is then at the new unit's first sample,
+      // a whole unit short of the timeline's end (for a very short unit, see
+      // STARVED_AT_END_TOLERANCE_SECONDS).
       if (
         starved &&
         starvedRef.current === null &&

@@ -25,8 +25,15 @@ vi.mock('@/lib/tts/client', () => ({
   restartStalledSynthesis: vi.fn(() => false),
 }))
 
-// Unit k occupies [10k, 10k + 10), as in the other MSE suites.
-const mse = vi.hoisted(() => ({ available: true, created: 0, appended: [] as number[], end: 0 }))
+// Unit k occupies [10k, 10k + 10), as in the other MSE suites, unless a test
+// sets another span.
+const mse = vi.hoisted(() => ({
+  available: true,
+  created: 0,
+  appended: [] as number[],
+  end: 0,
+  spanSeconds: 10,
+}))
 
 vi.mock('@/lib/reader/mse-carrier', () => ({
   isMseAudioSupported: vi.fn(() => mse.available),
@@ -38,7 +45,7 @@ vi.mock('@/lib/reader/mse-carrier', () => ({
       src: `mse:mock/${mse.created}`,
       append: async (index: number) => {
         mse.appended.push(index)
-        mse.end += 10
+        mse.end += mse.spanSeconds
       },
       evictBefore: async () => {},
       report: (): SeamReport => ({
@@ -149,6 +156,7 @@ beforeEach(() => {
   mse.created = 0
   mse.appended = []
   mse.end = 0
+  mse.spanSeconds = 10
   window.localStorage.clear()
 
   audioPlay = vi.fn(function (this: HTMLMediaElement) {
@@ -396,7 +404,7 @@ describe('useTTS starvation at the reading speed', () => {
    * latency, and in media seconds that shortfall grows with the rate. 0.6 s is
    * a normal stop at 2x and is outside the tolerance at 1x.
    */
-  const resumeShortOfTheGap = async (rate: number) => {
+  const resumeShortOfTheGap = async (rate: number, stoppedAt = 9.4) => {
     window.localStorage.setItem(TTS_RATE_STORAGE_KEY, String(rate))
     // Unit 1 never comes; each request for it is failed by hand.
     const requests: Array<(error: Error) => void> = []
@@ -418,7 +426,7 @@ describe('useTTS starvation at the reading speed', () => {
     expect(mse.appended).toEqual([0])
 
     await emitTimeUpdate(5)
-    await emitWaiting(9.4)
+    await emitWaiting(stoppedAt)
     act(() => result.current.pause())
     await act(async () => {
       await result.current.play()
@@ -426,7 +434,7 @@ describe('useTTS starvation at the reading speed', () => {
     await settle()
     // The resumed session's own request, and an element with nothing to play.
     expect(requests).toHaveLength(2)
-    await emitWaiting(9.4)
+    await emitWaiting(stoppedAt)
     expect(requests).toHaveLength(2)
     return { result, requests, failLast, onError }
   }
@@ -453,6 +461,42 @@ describe('useTTS starvation at the reading speed', () => {
     expect(requests).toHaveLength(2)
     expect(onError).not.toHaveBeenCalled()
   })
+
+  it('the tolerance does not shrink below its 1x value at rate 0.8', async () => {
+    // 0.45 s short: inside 0.5 s, outside 0.8 of it.
+    const { requests, failLast } = await resumeShortOfTheGap(0.8, 9.55)
+
+    await failLast()
+    expect(requests).toHaveLength(3)
+  })
+
+  // A browser may report a start slightly past the unit's first sample.
+  it.each([0, 0.04])(
+    'a short first unit still plays when every prefetch fails at rate 2 (waiting at %s s)',
+    async (startedAt) => {
+      window.localStorage.setItem(TTS_RATE_STORAGE_KEY, '2')
+      mse.spanSeconds = 0.9
+      vi.mocked(synthesizeSpeech).mockImplementation(async (text: string) => {
+        if (text === UNITS[0]) return new ArrayBuffer(8)
+        throw new Error('[test] synthesis failed')
+      })
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const onError = vi.fn()
+      const { result } = renderHook(() => useTTS('content', { units: UNITS, onError }))
+      await act(async () => {
+        await result.current.play()
+      })
+      await settle()
+      expect(mse.appended).toEqual([0])
+
+      // The `waiting` every start produces, before a frame has played.
+      await emitWaiting(startedAt)
+      for (let i = 0; i < 5; i += 1) await settle()
+
+      expect(onError).not.toHaveBeenCalled()
+      expect(result.current.isPlaying).toBe(true)
+    }
+  )
 
   it('completes the article when the element starves short of the tolerance at rate 2', async () => {
     window.localStorage.setItem(TTS_RATE_STORAGE_KEY, '2')
