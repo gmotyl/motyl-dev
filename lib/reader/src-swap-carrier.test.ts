@@ -281,4 +281,42 @@ describe('src-swap carrier', () => {
       [createdUrls[0], createdUrls[1], createdUrls[5]].sort()
     )
   })
+
+  it('the src-swap carrier keeps the rate across a source swap', async () => {
+    const element = createRecordingElement()
+    /**
+     * An engine that starts every new source at 1, whatever the default says —
+     * the untrustworthy case the carrier re-applies the rate for. The rate is
+     * read at the start, not after it: set any later and the unit's first
+     * moments would be heard at the wrong speed.
+     */
+    let playbackRate = 1.5
+    const ratesAtPlay: number[] = []
+    const { set: assignSrc, get: readSrc } = Object.getOwnPropertyDescriptor(element.node, 'src')!
+    Object.defineProperties(element.node, {
+      defaultPlaybackRate: { value: 1.5, writable: true },
+      playbackRate: { get: () => playbackRate, set: (rate: number) => (playbackRate = rate) },
+      src: {
+        get: readSrc,
+        set: (value: string) => {
+          assignSrc!.call(element.node, value)
+          playbackRate = 1
+        },
+      },
+    })
+    vi.mocked(element.node.play).mockImplementation(() => {
+      ratesAtPlay.push(playbackRate)
+      return Promise.resolve()
+    })
+    const carrier = createSrcSwapCarrier({ retainAhead: 3 })
+    carrier.attach(element.node)
+    await carrier.appendUnits([unit(0), unit(1)], { continueTimeline: false })
+
+    carrier.seekToUnit(0)
+    carrier.seekToUnit(1)
+
+    expect(element.node.src).toBe(createdUrls[1])
+    expect(element.node.playbackRate).toBe(1.5)
+    expect(ratesAtPlay).toEqual([1.5, 1.5])
+  })
 })

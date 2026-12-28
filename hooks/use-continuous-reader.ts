@@ -692,6 +692,8 @@ export function useContinuousReader(
     engine,
     engineVoice,
     engineFallback,
+    rate,
+    setRate,
   } = playback
 
   // What every warm speaks with: the session engine `useTTS` chose at Play
@@ -1348,11 +1350,14 @@ export function useContinuousReader(
     playFromLine,
     retry,
     engineFallback,
+    rate,
+    setRate,
   }), [
     readerIsPlaying, readerIsBuffering, progress, currentTime, totalEstimatedTime,
     currentChunkIndex, totalChunks, stop, playbackResume, currentIndex,
     currentItem, position, error, play, pause, next, canNext,
     previous, canPrevious, playFromHere, playFromLine, retry, engineFallback,
+    rate, setRate,
   ])
 }
 

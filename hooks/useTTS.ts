@@ -37,6 +37,7 @@ import { createSrcSwapCarrier } from '@/lib/reader/src-swap-carrier'
 import { isMseAudioSupported } from '@/lib/reader/mse-carrier'
 import { createMsePlaybackCarrier } from '@/lib/reader/mse-playback-carrier'
 import { createBoundaryTracker, type BoundaryTracker } from '@/lib/reader/boundary-tracker'
+import { readRate, writeRate, type ReadingRate } from '@/lib/reader/rate'
 import type { UnitSpan, UnitTimeline } from '@/lib/reader/unit-timeline'
 
 export interface TTSState {
@@ -207,6 +208,13 @@ export interface TTSPlayback extends TTSState {
    * false for a plain Edge session.
    */
   engineFallback: boolean
+  /** The reading speed. 1 on the server and in the first render, then the stored one. */
+  rate: ReadingRate
+  /**
+   * Store the reading speed and apply it to the element, playing or not. It
+   * restarts nothing: speed is a playback rate, never an input to synthesis.
+   */
+  setRate: (rate: ReadingRate) => void
 }
 
 /** A session engine plus the voice it speaks with when that is OmniVoice. */
@@ -695,6 +703,40 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
     fetchingRef.current = new Set()
   }, [])
 
+  /**
+   * The reading speed. The ref is what the element is given, the state is what
+   * the caller shows. The ref is filled on first need — always in an effect or
+   * a handler, never during render — so an element created before the state has
+   * caught up with the storage still starts at the stored speed, and a speed
+   * chosen while storage is unavailable still holds for this page.
+   */
+  const rateRef = useRef<ReadingRate | null>(null)
+  const [rate, setRateState] = useState<ReadingRate>(1)
+  const currentRate = useCallback((): ReadingRate => (rateRef.current ??= readRate()), [])
+  const applyRate = useCallback(
+    (element: HTMLAudioElement) => {
+      // Both: every new source (and `load()`) resets the element's
+      // `playbackRate` to its `defaultPlaybackRate`.
+      element.defaultPlaybackRate = currentRate()
+      element.playbackRate = currentRate()
+    },
+    [currentRate]
+  )
+  const setRate = useCallback(
+    (next: ReadingRate) => {
+      rateRef.current = next
+      writeRate(next)
+      if (audioElementRef.current) applyRate(audioElementRef.current)
+      // The commit this causes is also what tells the OS media session.
+      setRateState(next)
+    },
+    [applyRate]
+  )
+  // After mount rather than as the initial state: the server cannot know it.
+  useEffect(() => {
+    setRateState(currentRate())
+  }, [currentRate])
+
   // Create (once) the single element every unit plays through. Created
   // imperatively rather than rendered by React so nothing about the reader's
   // render tree can remount it mid-article and drop the OS media session.
@@ -709,6 +751,7 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
       // the next unit's blob is already local — 'auto' lets the element decode
       // its head immediately so the swap at `ended` is inaudible.
       element.preload = 'auto'
+      applyRate(element)
       // The authoritative progress clock. requestAnimationFrame is frozen while
       // the page is hidden, so this (~4Hz) is the only thing that keeps the
       // `progress` / `currentTime` STATE moving with the screen off — the whole
@@ -748,7 +791,7 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
       getCarrier().attach(element)
     }
     return audioElementRef.current
-  }, [getCarrier])
+  }, [applyRate, getCarrier])
 
   /**
    * Spend the user gesture on the element, synchronously, before anything is
@@ -2610,6 +2653,8 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
     engine: activeEngine.session.engine,
     engineVoice: activeEngine.voice,
     engineFallback: activeEngine.session.fallback,
+    rate,
+    setRate,
   }
 
   return playback

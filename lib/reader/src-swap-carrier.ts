@@ -139,6 +139,10 @@ export function createSrcSwapCarrier(options: SrcSwapCarrierOptions): Carrier {
       if (element === null || url === undefined) return
 
       element.src = url
+      // A new source resets `playbackRate` to `defaultPlaybackRate`, which
+      // `useTTS` keeps at the reading speed. Said again here because this
+      // carrier is the iPhone's, where that reset is least to be trusted.
+      element.playbackRate = element.defaultPlaybackRate
 
       const keepUntil = index + retainAhead
       for (const held of [...urls.keys()]) {
