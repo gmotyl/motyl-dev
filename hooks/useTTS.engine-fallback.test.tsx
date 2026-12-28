@@ -775,4 +775,277 @@ describe('a voice chosen while the continuous reader is mounted', () => {
     first.resolve(true)
     await settle()
   })
+
+  describe('against the audio held from an earlier choice', () => {
+    /** Paused inside unit 1 of a session that Edge read because the relay was down. */
+    const pausedAfterFallback = async () => {
+      vi.mocked(probeRelay).mockImplementation(async () => false)
+      const view = await startReading()
+      expect(view.result.current.engineFallback).toBe(true)
+      await emitTimeUpdate(12)
+      act(() => view.result.current.pause())
+      return view
+    }
+
+    /** Play, once what is requested from here on is all that counts. */
+    const playAgain = async (result: Awaited<ReturnType<typeof startReading>>['result']) => {
+      await settle()
+      vi.mocked(synthesizeSpeech).mockClear()
+      const sources = mse.created
+      act(() => result.current.play())
+      await waitFor(() => expect(result.current.isPlaying).toBe(true))
+      await settle(30)
+      return { rebuilt: mse.created - sources }
+    }
+
+    const playRequests = () => requests().filter(([, , , priority]) => priority === 'play')
+    const underPlayhead = unitTexts(items[0])[1]
+
+    it('an OmniVoice voice chosen after a fallback applies at Play', async () => {
+      configureRelay()
+      const { result } = await pausedAfterFallback()
+      vi.mocked(probeRelay).mockImplementation(async () => true)
+      act(() => {
+        writeOmniVoiceSettings({ voice: 'marek2' })
+      })
+
+      expect(await playAgain(result)).toEqual({ rebuilt: 1 })
+      expect(mse.appended).toEqual([1])
+      expect(playRequests()).toEqual([[underPlayhead, 'openai', 'marek2', 'play']])
+    })
+
+    it('a choice made during an outage still applies when the relay is back later', async () => {
+      configureRelay()
+      const { result } = await pausedAfterFallback()
+      act(() => {
+        writeOmniVoiceSettings({ voice: 'marek2' })
+      })
+
+      // Still down: Edge would only speak the same words again.
+      expect(await playAgain(result)).toEqual({ rebuilt: 0 })
+      act(() => result.current.pause())
+      vi.mocked(probeRelay).mockImplementation(async () => true)
+      expect(await playAgain(result)).toEqual({ rebuilt: 1 })
+      expect(playRequests()).toEqual([[underPlayhead, 'openai', 'marek2', 'play']])
+    })
+
+    it('a relay that recovers without a new choice keeps the held audio', async () => {
+      configureRelay()
+      const { result } = await pausedAfterFallback()
+      vi.mocked(probeRelay).mockImplementation(async () => true)
+
+      expect(await playAgain(result)).toEqual({ rebuilt: 0 })
+      expect(mse.appended).toEqual([0, 1])
+      expect(playRequests()).toEqual([])
+    })
+
+    it.each([
+      ['none was stored', null],
+      ['the stored one is gone', 'removed-voice'],
+    ])('the first catalog voice stored because %s is not a choice', async (_, stored) => {
+      configureRelay()
+      writeOmniVoiceSettings({ voice: stored })
+      const { result } = await pausedAfterFallback()
+      vi.mocked(probeRelay).mockImplementation(async () => true)
+      // What `useOmniVoice` writes once the catalog is there.
+      act(() => {
+        writeOmniVoiceSettings({ voice: relay.catalog[0].id })
+      })
+
+      expect(await playAgain(result)).toEqual({ rebuilt: 0 })
+      expect(playRequests()).toEqual([])
+    })
+
+    it('OmniVoice switched on for the first time applies at Play', async () => {
+      const { result } = await startReading()
+      await emitTimeUpdate(12)
+      act(() => result.current.pause())
+      act(() => {
+        configureRelay()
+      })
+
+      expect(await playAgain(result)).toEqual({ rebuilt: 1 })
+      expect(playRequests()).toEqual([[underPlayhead, 'openai', 'krystyna1', 'play']])
+    })
+
+    it('OmniVoice switched off applies at Play, the Edge voice unchanged', async () => {
+      configureRelay()
+      const { result } = await startReading()
+      await emitTimeUpdate(12)
+      act(() => result.current.pause())
+      act(() => {
+        writeOmniVoiceSettings({ enabled: false })
+      })
+
+      expect(await playAgain(result)).toEqual({ rebuilt: 1 })
+      expect(playRequests()).toEqual([[underPlayhead, 'edge', DEFAULT_TTS_VOICE, 'play']])
+    })
+  })
+
+  it('applies when a paused article is marked read and Play is pressed', async () => {
+    const { result, rerender } = await startReading()
+    act(() => result.current.pause())
+    act(() => setStoredTtsVoice(CHOSEN))
+    rerender({ queue: items.slice(1) })
+    await waitFor(() => expect(result.current.currentSlug).toBe('news-1'))
+    await settle()
+    expect(result.current.isPlaying).toBe(false)
+    vi.mocked(synthesizeSpeech).mockClear()
+
+    act(() => result.current.play())
+    await waitFor(() => expect(mse.appended).toEqual([0, 1]))
+    await settle()
+    expect(voicesUsed()).toEqual([CHOSEN])
+  })
+
+  it('an OmniVoice voice waits for the next Play in warm-ahead too', async () => {
+    configureRelay()
+    const { result } = await startReading()
+    vi.mocked(synthesizeSpeech).mockClear()
+    act(() => {
+      writeOmniVoiceSettings({ voice: 'marek2' })
+    })
+
+    await emitTimeUpdate(12)
+    await emitTimeUpdate(2 * mse.spanSeconds - 0.05)
+    await waitFor(() => expect(result.current.currentIndex).toBe(1))
+    // Section 2, warmed ahead from section 1.
+    await waitFor(() =>
+      expect(requests()).toEqual(
+        expect.arrayContaining(
+          unitTexts(items[2]).map((text) => [text, 'openai', 'krystyna1', 'warm'])
+        )
+      )
+    )
+    expect(voicesUsed()).toEqual(['krystyna1'])
+  })
+
+  it('waits through the moment between two sections', async () => {
+    const { result } = await startReading()
+    act(() => setStoredTtsVoice(CHOSEN))
+    // Between the sections nothing plays for one commit. An idle callback that
+    // runs at once makes the ladder of that very commit visible.
+    vi.stubGlobal('requestIdleCallback', (run: () => void) => {
+      run()
+      return 1
+    })
+    vi.stubGlobal('cancelIdleCallback', vi.fn())
+    vi.mocked(synthesizeSpeech).mockClear()
+
+    await emitTimeUpdate(12)
+    await emitTimeUpdate(2 * mse.spanSeconds - 0.05)
+    await waitFor(() => expect(result.current.currentIndex).toBe(1))
+    await waitFor(() => expect(mse.appended).toEqual([0, 1, 2, 3]))
+    expect(voicesUsed()).toEqual([DEFAULT_TTS_VOICE])
+  })
+
+  it('waits while the reader holds for more articles', async () => {
+    const { result, rerender } = renderHook(
+      ({ queue }) =>
+        useContinuousReader(queue, {
+          moreMayCome: true,
+          requestMore: () => new Promise<never>(() => {}),
+        }),
+      { initialProps: { queue: items.slice(0, 1) } }
+    )
+    act(() => result.current.play())
+    await waitFor(() => expect(mse.appended).toEqual([0, 1]))
+    await emitTimeUpdate(12)
+    await emitTimeUpdate(2 * mse.spanSeconds - 0.05)
+    await settle()
+    expect(readReaderLog().some((entry) => entry.type === 'queue-hold')).toBe(true)
+    vi.mocked(synthesizeSpeech).mockClear()
+
+    act(() => setStoredTtsVoice(CHOSEN))
+    await settle()
+    rerender({ queue: items })
+    await waitFor(() => expect(mse.appended).toEqual([0, 1, 2, 3]))
+    await settle()
+    expect(voicesUsed()).toEqual([DEFAULT_TTS_VOICE])
+  })
+})
+
+describe('a resume in another voice', () => {
+  const OTHER = 'pl-PL-ZofiaNeural'
+
+  const pausedInUnitOne = async (moveToUnitOne: () => Promise<void>) => {
+    const view = renderHook(({ voice }) => useTTS('content', { voice, units: UNITS }), {
+      initialProps: { voice: EDGE_VOICE },
+    })
+    await act(async () => {
+      await view.result.current.play()
+    })
+    await settle()
+    await moveToUnitOne()
+    expect(view.result.current.currentChunkIndex).toBe(1)
+    act(() => view.result.current.pause())
+    view.rerender({ voice: OTHER })
+    vi.mocked(synthesizeSpeech).mockClear()
+    await act(async () => {
+      await view.result.current.play()
+    })
+    await settle(30)
+    return view.result
+  }
+
+  it('keeps reporting a position on the rebuilt timeline', async () => {
+    const result = await pausedInUnitOne(() => emitTimeUpdate(12))
+    expect(mse.appended).toEqual([1, 2, 3])
+    await emitTimeUpdate(5)
+    expect(result.current.readMediaPosition()).toEqual({
+      position: 5,
+      duration: 30,
+      playbackRate: 1,
+    })
+  })
+
+  it('switching OmniVoice off drops what it added to audio Edge had started', async () => {
+    const units = ['0', '1', '2', '3', '4', '5'].map((n) => `unit ${n}`)
+    configureRelay()
+    vi.mocked(probeRelay).mockImplementation(async () => false)
+    const { result } = renderHook(() => useTTS('content', { voice: EDGE_VOICE, units }))
+    const play = async () => {
+      await act(async () => {
+        await result.current.play()
+      })
+      await settle(30)
+    }
+    await play()
+    await emitTimeUpdate(5)
+    act(() => result.current.pause())
+
+    // The relay is back: the held Edge audio stays, OmniVoice speaks what follows.
+    vi.mocked(probeRelay).mockImplementation(async () => true)
+    await play()
+    await emitTimeUpdate(15)
+    await emitTimeUpdate(25)
+    await settle(30)
+    expect(mse.appended).toEqual([0, 1, 2, 3, 4, 5])
+    expect(requests().at(-1)).toEqual([units[5], 'openai', 'krystyna1', 'play'])
+    act(() => result.current.pause())
+
+    writeOmniVoiceSettings({ enabled: false })
+    vi.mocked(synthesizeSpeech).mockClear()
+    await play()
+    expect(mse.appended).toEqual([2, 3, 4, 5])
+    expect(requests().every(([, engine]) => engine === 'edge')).toBe(true)
+  })
+
+  it('speaks the unit under the playhead anew on the src-swap carrier', async () => {
+    mse.available = false
+    const result = await pausedInUnitOne(async () => {
+      await act(async () => {
+        currentAudio().onended?.(new Event('ended'))
+        for (let i = 0; i < 12; i += 1) await Promise.resolve()
+      })
+      mediaCurrentTime = 4
+    })
+    expect(requests()[0]).toEqual([UNITS[1], 'edge', OTHER, 'play'])
+    expect(requests().map(([text]) => text)).toEqual(UNITS.slice(1))
+    expect(requests().every(([, , voice]) => voice === OTHER)).toBe(true)
+    // From its beginning: the old offset belongs to the old voice's audio.
+    expect(mediaCurrentTime).toBe(0)
+    expect(result.current.isPlaying).toBe(true)
+    expect(result.current.currentChunkIndex).toBe(1)
+  })
 })

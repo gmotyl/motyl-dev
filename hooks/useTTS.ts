@@ -263,6 +263,41 @@ function omniVoiceFor(stored: string | null, catalog: readonly VoiceInfo[]): str
   return catalog.find((entry) => entry.id === stored)?.id ?? catalog[0]?.id ?? null
 }
 
+/**
+ * What was chosen when the audio the carrier holds was made. A Play that keeps
+ * that audio keeps this too, so a choice Play could not honour yet (the relay
+ * is still down) is noticed by the first Play that can.
+ */
+interface HeldChoice {
+  edgeVoice: string | null
+  /** Whether OmniVoice was switched on, with a usable relay. */
+  omniVoiceOn: boolean
+  /** The stored OmniVoice voice. */
+  omniVoice: string | null
+  /** The OmniVoice voice the audio was made with; null while only Edge has spoken. */
+  spokenOmniVoice: string | null
+}
+
+/**
+ * Whether Play has to drop the held audio: the listener chose something else,
+ * and this session speaks with it. An engine that changed on its own (the relay
+ * went down or came back) is no choice. `catalog` is null for an Edge session.
+ */
+function choiceChanged(
+  held: HeldChoice,
+  now: HeldChoice,
+  catalog: readonly VoiceInfo[] | null
+): boolean {
+  if (now.spokenOmniVoice === null || catalog === null) {
+    const switchedOff = held.spokenOmniVoice !== null && !now.omniVoiceOn
+    return switchedOff || held.edgeVoice !== now.edgeVoice
+  }
+  // A stored voice that is missing or unknown reads as the first of the
+  // catalog, and the settings store that one on their own.
+  const before = held.spokenOmniVoice ?? omniVoiceFor(held.omniVoice, catalog)
+  return !held.omniVoiceOn || before !== now.spokenOmniVoice
+}
+
 /** What a failed synthesis says about itself in one word, for the log. */
 function failureKind(error: unknown): string {
   if (error instanceof TtsError) return error.kind
@@ -453,7 +488,8 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
    * and `startOf(0)` stops answering the moment it does. Absolute starts never
    * rewind — `end()` only accumulates and `dropBefore` keeps every remaining
    * span's start — so the first answer stays the right one for as long as this
-   * is the section. Null until the first unit has landed, and again whenever
+   * is the section. It is the start of unit 0, or of the first unit to land on
+   * a timeline begun mid-section. Null until a unit has landed, and again whenever
    * the section changes or the timeline is rebuilt (see `ensureChunks`,
    * `rebuildCarrier`, `stop`): a start remembered for the PREVIOUS section is
    * the same bug the other way round.
@@ -524,8 +560,8 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
    */
   const voiceRef = useRef<string | null>(null)
   const [sessionVoice, setSessionVoice] = useState<string | null>(null)
-  /** The OmniVoice voice of the last session that spoke with one. */
-  const omniVoiceRef = useRef<string | null>(null)
+  /** The choice the held audio was made under; see `HeldChoice`. */
+  const heldChoiceRef = useRef<HeldChoice | null>(null)
   /**
    * The session engine (see `lib/tts/session-engine`): chosen at Play, moved
    * OmniVoice -> Edge for the rest of the session when a unit fails. The ref is
@@ -904,8 +940,12 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
       // is the only place that can know it before retention takes the unit
       // back off the map. Asking the timeline later — at the first position
       // read — would remember nothing on a session polled only after that.
-      if (sectionStartRef.current === null) {
-        sectionStartRef.current = getLiveTimeline().startOf(0)
+      //
+      // A timeline that starts mid-section (Play from here, a resume in another
+      // voice) has no unit 0: the section then starts at the first unit that
+      // landed, until a jump back makes unit 0 land after all.
+      if (sectionStartRef.current === null || index === 0) {
+        sectionStartRef.current = getLiveTimeline().startOf(index)
       }
       // The carrier owns the audio now; holding the bytes too would double the
       // retained audio for the whole buffered window.
@@ -2367,8 +2407,10 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
       setSessionVoice(voice || null)
       switchEngine(PLAIN_EDGE)
       const settings = readOmniVoiceSettings()
+      const omniVoiceOn = isOmniVoiceConfigured(settings)
+      let catalog: VoiceInfo[] | null = null
       // A plain Edge session logs nothing new: its log reads as it always did.
-      if (isOmniVoiceConfigured(settings)) {
+      if (omniVoiceOn) {
         // Holder object, not a `let`: TypeScript cannot see the assignment made
         // inside the probe callback and would narrow a `let` to null.
         const relay: { catalog: VoiceInfo[] | null } = { catalog: null }
@@ -2383,7 +2425,8 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
           if (!isPlayingRef.current) setState((prev) => ({ ...prev, isBuffering: false }))
           return
         }
-        const omniVoice = relay.catalog ? omniVoiceFor(settings.voice, relay.catalog) : null
+        catalog = relay.catalog
+        const omniVoice = catalog ? omniVoiceFor(settings.voice, catalog) : null
         if (session.engine === 'openai' && relay.catalog && settings.relayUrl && omniVoice) {
           // The relay client is (re)configured here, between sessions, with the
           // catalog this probe just fetched: no request of this session has
@@ -2398,21 +2441,28 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
       }
       engineChosenRef.current = true
 
-      // A resume in another voice than the one the held audio was made with:
-      // drop that audio, so the unit under the playhead is spoken anew instead
-      // of the old voice reading on to the end of the buffer.
-      const omniVoice = activeEngineRef.current.voice
-      const voiceChanged =
-        omniVoice !== null
-          ? omniVoiceRef.current !== null && omniVoiceRef.current !== omniVoice
-          : voiceRef.current !== (voice || null)
       voiceRef.current = voice || null
-      if (omniVoice !== null) omniVoiceRef.current = omniVoice
-      if (voiceChanged && (timelineLiveRef.current || bufferCacheRef.current.size > 0)) {
+      const choice: HeldChoice = {
+        edgeVoice: voiceRef.current,
+        omniVoiceOn,
+        omniVoice: settings.voice,
+        spokenOmniVoice: activeEngineRef.current.voice,
+      }
+      const held =
+        timelineLiveRef.current || bufferCacheRef.current.size > 0 ? heldChoiceRef.current : null
+      if (held === null) {
+        heldChoiceRef.current = choice
+      } else if (choiceChanged(held, choice, catalog)) {
+        // A resume after a new choice: drop the held audio, so the unit under
+        // the playhead is spoken anew instead of the old voice reading on to
+        // the end of the buffer.
+        heldChoiceRef.current = choice
         loadedUnitIndexRef.current = null
         pauseOffsetRef.current = 0
         audioElementRef.current?.removeAttribute('src')
         rebuildCarrier()
+      } else if (choice.spokenOmniVoice !== null) {
+        held.spokenOmniVoice = choice.spokenOmniVoice
       }
     }
 
