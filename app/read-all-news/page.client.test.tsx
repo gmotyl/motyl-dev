@@ -70,6 +70,9 @@ vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: sessionState.current }),
 }))
 
+const { invalidateUnseenCount } = vi.hoisted(() => ({ invalidateUnseenCount: vi.fn() }))
+vi.mock('@/hooks/use-unseen-count', () => ({ invalidateUnseenCount }))
+
 vi.mock('@/components/header', () => ({ default: () => <div data-testid="header" /> }))
 vi.mock('@/components/footer', () => ({ default: () => <div data-testid="footer" /> }))
 vi.mock('@/components/mark-read-dialog', () => ({
@@ -285,6 +288,7 @@ describe('ReadAllNewsPage continuous reader', () => {
     observers.length = 0
     sessionState.current = null
     localStorage.clear()
+    invalidateUnseenCount.mockReset()
     mockUseContinuousReader.mockReset()
     scrollHeadingIntoView.mockReset()
     scrollHeadingIntoView.mockImplementation((el?: HTMLElement | null) => {
@@ -653,6 +657,109 @@ describe('ReadAllNewsPage continuous reader', () => {
     expect(scrollTo).toHaveBeenCalledWith({ top: 0 })
     expect(screen.queryByText('News 1')).not.toBeInTheDocument()
     expect(screen.getByText('News 2')).toBeInTheDocument()
+  })
+
+  describe('unseen count after mark read', () => {
+    /** One controllable answer per request, in request order. */
+    const deferRequests = () => {
+      const requests: Array<{ resolve: (value: unknown) => void; reject: (error: Error) => void }> = []
+      vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve, reject) => requests.push({ resolve, reject }))))
+      return requests
+    }
+
+    beforeEach(() => {
+      vi.stubGlobal('scrollTo', vi.fn())
+      sessionState.current = { user: { email: 'reader@motyl.dev' } }
+    })
+
+    it('confirming Mark read refreshes the unseen count', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const requests = deferRequests()
+      render(<ReadAllNewsPage initialItems={items(3)} totalItems={3} />)
+
+      act(() => latestMarkReadDialogProps?.onConfirm(['news-1', 'news-2']))
+      expect(requests).toHaveLength(2)
+
+      // One failure and one request still open: too early to ask for a count.
+      await act(async () => requests[0].reject(new Error('offline')))
+      expect(invalidateUnseenCount).not.toHaveBeenCalled()
+
+      await act(async () => requests[1].resolve({ ok: true }))
+      expect(invalidateUnseenCount).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the page only after the marks settled and the count was refreshed', async () => {
+      const requests = deferRequests()
+      const events: string[] = []
+      invalidateUnseenCount.mockImplementation(() => events.push('invalidate'))
+      vi.stubGlobal('location', {
+        pathname: '/read-all-news',
+        origin: 'http://localhost',
+        set href(url: string) { events.push(`navigate:${url}`) },
+      })
+      render(<><a href="/blog">Blog</a><ReadAllNewsPage initialItems={items(2)} totalItems={2} /></>)
+
+      act(() => scrollPast('news-1'))
+      await userEvent.click(screen.getByRole('link', { name: 'Blog' }))
+      act(() => latestMarkReadDialogProps?.onConfirm(['news-1']))
+      expect(events).toEqual([])
+
+      await act(async () => requests[0].resolve({ ok: true }))
+      expect(events).toEqual(['invalidate', 'navigate:/blog'])
+      vi.unstubAllGlobals()
+    })
+
+    it('confirming with nothing selected does not refresh the count', async () => {
+      deferRequests()
+      render(<ReadAllNewsPage initialItems={items(1)} totalItems={1} />)
+      await act(async () => latestMarkReadDialogProps?.onConfirm([]))
+      expect(invalidateUnseenCount).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('empty state', () => {
+    const CAUGHT_UP = "You're caught up. New issues land around 12:00."
+
+    beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
+
+    it('Read All News says you are caught up when nothing is unseen', () => {
+      render(<ReadAllNewsPage initialItems={[]} totalItems={0} />)
+      expect(screen.getByText(CAUGHT_UP)).toBeInTheDocument()
+      expect(screen.queryByText(/All caught up!/)).not.toBeInTheDocument()
+    })
+
+    it('loads the rest instead of claiming caught up when every loaded article was marked', async () => {
+      let resolveFetch: (value: unknown) => void = () => {}
+      vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { resolveFetch = resolve })))
+      render(<ReadAllNewsPage initialItems={items(1)} totalItems={2} />)
+
+      act(() => latestMarkReadDialogProps?.onConfirm(['news-1']))
+      expect(screen.queryByText(CAUGHT_UP)).not.toBeInTheDocument()
+
+      act(() => reachLoadMoreSentinel())
+      expect(screen.getByText('Loading more...')).toBeInTheDocument()
+      expect(screen.queryByText(CAUGHT_UP)).not.toBeInTheDocument()
+
+      await act(async () => resolveFetch({ ok: true, json: async () => ({ items: [] }) }))
+      expect(screen.getByText(CAUGHT_UP)).toBeInTheDocument()
+    })
+
+    it('offers another try, not the caught-up line, when loading the rest failed', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500 })
+      vi.stubGlobal('fetch', fetchMock)
+      render(<ReadAllNewsPage initialItems={items(1)} totalItems={2} />)
+      act(() => latestMarkReadDialogProps?.onConfirm(['news-1']))
+      await act(async () => reachLoadMoreSentinel())
+      expect(screen.queryByText(CAUGHT_UP)).not.toBeInTheDocument()
+
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: async () => ({ items: items(1, 1), currentPage: 1, totalPages: 1 }),
+      })
+      await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      expect(await screen.findByText('News 2')).toBeInTheDocument()
+    })
   })
 
   it('read all news strip targets the section being read', () => {

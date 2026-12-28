@@ -15,6 +15,7 @@ import { useContinuousReader, type ScrollHint } from '@/hooks/use-continuous-rea
 import { MarkReadDialog } from '@/components/mark-read-dialog'
 import { SectionVisibilityDialog } from '@/components/article-section-toggle'
 import { useSectionVisibility } from '@/hooks/use-section-visibility'
+import { invalidateUnseenCount } from '@/hooks/use-unseen-count'
 import { Copy, Check, Settings } from 'lucide-react'
 import { formatDate } from '@/lib/utils'
 import { prepareSpeechSections, stripMarkdown, type SpeechSection } from '@/lib/tts/speech'
@@ -274,12 +275,15 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
     localStorage.setItem('visitedArticles', JSON.stringify(merged))
     document.cookie = `visitedArticles=${JSON.stringify(merged)};path=/;max-age=31536000;samesite=lax`
 
-    // Sync to DB if logged in
-    if (session?.user) {
-      for (const slug of slugs) {
-        fetch(`/api/articles/${slug}/view`, { method: 'POST' }).catch(console.error)
-      }
-    }
+    // Sync to DB if logged in; the count is stale once every mark has settled,
+    // whether or not it succeeded.
+    const settled = session?.user
+      ? Promise.all(
+          slugs.map((slug) =>
+            fetch(`/api/articles/${slug}/view`, { method: 'POST' }).catch(console.error)
+          )
+        ).then(invalidateUnseenCount)
+      : Promise.resolve()
 
     // Scroll to top instantly FIRST — prevents IntersectionObservers
     // from firing on articles we'd pass during an animated scroll
@@ -297,9 +301,10 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
       return next
     })
 
-    // Navigate if there was a pending URL
+    // Navigate if there was a pending URL. Leaving earlier would cut the marks
+    // off and carry the old count over to the next page.
     if (pendingNavUrl) {
-      window.location.href = pendingNavUrl
+      void settled.then(() => { window.location.href = pendingNavUrl })
     }
   }, [session, pendingNavUrl])
 
@@ -405,10 +410,20 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
           Scroll through unvisited articles. Mark them as read when you're done.
         </p>
 
-        {items.length === 0 ? (
+        {items.length === 0 && hasMore ? (
+          // Everything loaded so far was marked read: the sentinel brings the
+          // rest, the button is the way on when that request failed.
+          <div ref={loadMoreRef} className="flex justify-center py-12">
+            {loading ? (
+              <div className="text-muted-foreground">Loading more...</div>
+            ) : (
+              <Button variant="outline" onClick={() => void fetchMore()}>Load more</Button>
+            )}
+          </div>
+        ) : items.length === 0 ? (
           <div className="text-center py-12">
             <p className="text-muted-foreground text-lg">
-              All caught up! No unvisited news articles.
+              You&apos;re caught up. New issues land around 12:00.
             </p>
             <Button asChild className="mt-4">
               <Link href="/news">Browse all news</Link>

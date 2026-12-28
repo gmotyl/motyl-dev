@@ -1,34 +1,79 @@
 "use client"
 
+import { useEffect, useId, useRef } from "react"
 import { useSession, signOut, signIn } from "next-auth/react"
 import Link from "next/link"
 import {
-  Bookmark,
-  CheckCircle2,
-  LogOut,
-  Download,
-  User,
-  ChevronRight,
-  Github,
   BarChart2,
-  BookOpen,
+  Bookmark,
+  CheckCheck,
+  ChevronRight,
+  Download,
+  Github,
+  Info,
+  LogOut,
+  Mail,
+  Play,
+  RotateCcw,
+  TrendingUp,
+  User,
+  type LucideIcon,
 } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import Header from "@/components/header"
 import Footer from "@/components/footer"
-import { useInstallPrompt } from "@/hooks/use-install-prompt"
-import { TrendsResetPanel } from "@/components/trends-reset-panel"
 import TtsVoiceSettings from "@/components/tts-voice-settings"
+import { UnseenCountBadge } from "@/components/unseen-count-badge"
+import { useInstallPrompt } from "@/hooks/use-install-prompt"
+import { useUnseenCount } from "@/hooks/use-unseen-count"
+import { meSections, roleOf, type NavGroup, type ViewerRole } from "@/lib/shell/navigation"
+
+/** Icons by navigation item id. */
+const ICONS: Record<string, LucideIcon> = {
+  "read-all-news": Play,
+  bookmarks: Bookmark,
+  "mark-all-read": CheckCheck,
+  "pattern-stats": BarChart2,
+  "reset-votes": RotateCcw,
+  newsletter: Mail,
+  trending: TrendingUp,
+  about: Info,
+}
+
+/** Second lines by navigation item id; only this page has room for them. */
+const DESCRIPTIONS: Record<string, string> = {
+  "read-all-news": "Browse through unvisited news articles",
+  bookmarks: "Saved external links from articles",
+  "mark-all-read": "Mark every article as read",
+  "pattern-stats": "Newsletter pattern processing statistics",
+  "reset-votes": "Runs on the Trending page",
+}
+
+/**
+ * The definition's sections, with an App group whenever the app is installable:
+ * a visitor has none of their own, yet can install too.
+ */
+function sectionsFor(role: ViewerRole, canInstall: boolean): NavGroup[] {
+  const sections = meSections(role)
+  if (!canInstall || sections.some((group) => group.id === "app")) return sections
+  const site = sections.findIndex((group) => group.id === "site")
+  return [
+    ...sections.slice(0, site),
+    { id: "app", label: "App", items: [] },
+    ...sections.slice(site),
+  ]
+}
 
 interface MenuLinkProps {
   href: string
-  icon: React.ElementType
+  icon?: LucideIcon
   label: string
   description?: string
+  count?: number | null
 }
 
-function MenuLink({ href, icon: Icon, label, description }: MenuLinkProps) {
+function MenuLink({ href, icon: Icon, label, description, count = null }: MenuLinkProps) {
   return (
     <Link
       href={href}
@@ -36,10 +81,11 @@ function MenuLink({ href, icon: Icon, label, description }: MenuLinkProps) {
     >
       <div className="flex items-center gap-3">
         <div className="flex items-center justify-center w-10 h-10 rounded-full bg-primary/10">
-          <Icon className="h-5 w-5 text-primary" />
+          {Icon && <Icon aria-hidden="true" className="h-5 w-5 text-primary" />}
         </div>
         <div>
           <span className="font-medium">{label}</span>
+          <UnseenCountBadge count={count} className="ml-2 bg-primary/20 text-foreground" />
           {description && (
             <p className="text-sm text-muted-foreground">{description}</p>
           )}
@@ -79,9 +125,34 @@ function MenuButton({ icon: Icon, label, description, onClick }: MenuButtonProps
   )
 }
 
+/**
+ * The Voice entry on this page is the settings card itself, under the anchor the
+ * menu links to. It mounts only once the session is known, after the browser has
+ * already looked for the hash on a fresh load, so it scrolls itself into view.
+ */
+function VoiceSettings({ isSuperAdmin }: { isSuperAdmin: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (window.location.hash === "#voice") ref.current?.scrollIntoView()
+  }, [])
+
+  return (
+    // The margin clears the sticky h-16 header.
+    <div id="voice" ref={ref} className="scroll-mt-20">
+      <TtsVoiceSettings isSuperAdmin={isSuperAdmin} />
+    </div>
+  )
+}
+
 export default function MePage() {
   const { data: session, status } = useSession()
   const { canInstall, handleInstallClick } = useInstallPrompt()
+  const role = roleOf(session)
+  const unseenCount = useUnseenCount(role === "owner")
+  const labelId = useId()
+  // Nothing until the role is known: a visitor's groups would flash for the owner.
+  const sections = status === "loading" ? [] : sectionsFor(role, canInstall)
 
   const initials = session?.user?.name
     ?.split(" ")
@@ -135,76 +206,50 @@ export default function MePage() {
                 className="w-full gap-2"
               >
                 <Github className="h-4 w-4" />
-                Sign In with GitHub
+                Sign in with GitHub
               </Button>
             </div>
           )}
         </section>
 
-        {/* Navigation Links - Auth Required */}
-        {session && (
-          <section className="space-y-3 mb-8">
-            <h3 className="text-sm font-medium text-muted-foreground uppercase tracking-wider px-1">
-              Your Content
+        {sections.map((group) => (
+          <section
+            key={group.id}
+            aria-labelledby={`${labelId}-${group.id}`}
+            className="space-y-3 mb-8"
+          >
+            <h3
+              id={`${labelId}-${group.id}`}
+              className="text-sm font-medium text-muted-foreground uppercase tracking-wider px-1"
+            >
+              {group.label}
             </h3>
             <div className="space-y-2">
-              <MenuLink
-                href="/read-all-news"
-                icon={BookOpen}
-                label="Read all news"
-                description="Browse through unvisited news articles"
-              />
-              <MenuLink
-                href="/bookmarks"
-                icon={Bookmark}
-                label="My Bookmarks"
-                description="Saved external links from articles"
-              />
-              <MenuLink
-                href="/visit-all"
-                icon={CheckCircle2}
-                label="Mark All as Read"
-                description="Quickly browse through all articles"
-              />
+              {group.items.map((item) =>
+                item.id === "voice" ? (
+                  <VoiceSettings key={item.id} isSuperAdmin={role === "owner"} />
+                ) : (
+                  <MenuLink
+                    key={item.id}
+                    href={item.href}
+                    icon={ICONS[item.id]}
+                    label={item.label}
+                    description={DESCRIPTIONS[item.id]}
+                    count={item.showsUnseenCount ? unseenCount : null}
+                  />
+                )
+              )}
+              {group.id === "app" && canInstall && (
+                <MenuButton
+                  icon={Download}
+                  label="Install app"
+                  description="Add to your home screen"
+                  onClick={handleInstallClick}
+                />
+              )}
             </div>
           </section>
-        )}
-
-        {/* Superadmin Section */}
-        {session?.user?.isSuperAdmin && (
-          <section className="space-y-3 mb-8">
-            <h3 className="text-sm font-medium text-muted-foreground uppercase tracking-wider px-1">
-              Admin
-            </h3>
-            <div className="space-y-2">
-              <MenuLink
-                href="/admin/stats"
-                icon={BarChart2}
-                label="Pattern Stats"
-                description="Newsletter pattern processing statistics"
-              />
-              <TrendsResetPanel />
-            </div>
-          </section>
-        )}
-
-        {/* App Section */}
-        <section className="space-y-3 mb-8">
-          <h3 className="text-sm font-medium text-muted-foreground uppercase tracking-wider px-1">
-            App
-          </h3>
-          <div className="space-y-2">
-            {session && <TtsVoiceSettings isSuperAdmin={!!session.user?.isSuperAdmin} />}
-            {canInstall && (
-              <MenuButton
-                icon={Download}
-                label="Install App"
-                description="Add to your home screen"
-                onClick={handleInstallClick}
-              />
-            )}
-          </div>
-        </section>
+        ))}
 
         {/* Sign Out */}
         {session && (
@@ -215,7 +260,7 @@ export default function MePage() {
               onClick={() => signOut({ callbackUrl: "/" })}
             >
               <LogOut className="h-4 w-4" />
-              Sign Out
+              Sign out
             </Button>
           </section>
         )}
