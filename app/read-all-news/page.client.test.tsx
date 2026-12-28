@@ -33,6 +33,8 @@ type ReaderHarness = {
   playFromHere: Mock<(index: number) => void>
   playFromLine: Mock<(sourceSlug: string, line: number) => void>
   complete: ReaderAction
+  rate: number
+  setRate: Mock<(rate: number) => void>
 }
 type MarkReadDialogProps = {
   items: Array<{ slug: string; title: string }>
@@ -63,12 +65,17 @@ let intersectionCallback: ((entries: Array<{ isIntersecting: boolean }>) => void
 
 // Hoisted so the module factory below can read it without a TDZ crash.
 const { sessionState } = vi.hoisted(() => ({
-  sessionState: { current: null as { user?: { email: string } } | null },
+  sessionState: { current: null as { user?: { email: string; isSuperAdmin?: boolean } } | null },
 }))
 
 vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: sessionState.current }),
 }))
+
+const { useVoiceSetting } = vi.hoisted(() => ({ useVoiceSetting: vi.fn() }))
+vi.mock('@/hooks/use-voice-setting', () => ({ useVoiceSetting }))
+
+const setRate = vi.fn()
 
 const { invalidateUnseenCount } = vi.hoisted(() => ({ invalidateUnseenCount: vi.fn() }))
 vi.mock('@/hooks/use-unseen-count', () => ({ invalidateUnseenCount }))
@@ -120,6 +127,8 @@ vi.mock('@/hooks/use-continuous-reader', () => ({
       next: vi.fn(() => (nextMovesEyeOnly ? moveEye() : selectAndPlay(readerIndex + 1))),
       playFromHere: vi.fn((index: number) => selectAndPlay(index)),
       playFromLine: vi.fn(),
+      rate: 1.2,
+      setRate,
       complete: vi.fn(() => selectAndPlay(readerIndex + 1)),
     }
     mockUseContinuousReader.mockReturnValue(latestReaderHarness)
@@ -128,10 +137,11 @@ vi.mock('@/hooks/use-continuous-reader', () => ({
 }))
 
 vi.mock('@/components/continuous-reader-controls', () => ({
-  ContinuousReaderControls: ({ onPlayPause, onNext, onMarkRead, canNext = true, canPlay = true, markReadDisabled = false }: {
+  ContinuousReaderControls: ({ onPlayPause, onNext, onMarkRead, onToggleSettings, canNext = true, canPlay = true, markReadDisabled = false }: {
     onPlayPause: () => void
     onNext: () => void
     onMarkRead?: () => void
+    onToggleSettings: () => void
     canNext?: boolean
     canPlay?: boolean
     markReadDisabled?: boolean
@@ -140,6 +150,7 @@ vi.mock('@/components/continuous-reader-controls', () => ({
       <button onClick={onMarkRead} disabled={markReadDisabled}>Mark read</button>
       <button onClick={onPlayPause} disabled={!canPlay}>Play</button>
       <button onClick={onNext} disabled={!canNext}>Next</button>
+      <button onClick={onToggleSettings}>Settings</button>
     </div>
   ),
 }))
@@ -934,6 +945,31 @@ describe('ReadAllNewsPage continuous reader', () => {
     expect(screen.queryByTestId('reader-vote-strip')).not.toBeInTheDocument()
     expect(screen.getByRole('main')).toHaveClass('pb-[calc(var(--reader-bar-offset)+8rem)]', 'lg:pb-8')
     expect(floatingButtons()).toHaveClass('bottom-[calc(var(--reader-bar-offset)+7rem)]', 'lg:bottom-[7rem]')
+  })
+
+  it("choosing a speed in the bar sets the reader's rate", async () => {
+    sessionState.current = { user: { email: 'owner@example.com', isSuperAdmin: true } }
+    useVoiceSetting.mockReturnValue({ loaded: true, voice: null, options: [], setVoice: vi.fn() })
+    setRate.mockClear()
+    render(<ReadAllNewsPage initialItems={items(1)} totalItems={1} />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('button', { name: '1.2×' })).toHaveAttribute('aria-pressed', 'true')
+    // The voice choices follow the viewer's role.
+    expect(useVoiceSetting).toHaveBeenLastCalledWith(true)
+
+    await userEvent.click(screen.getByRole('button', { name: '1.5×' }))
+    expect(setRate).toHaveBeenCalledExactlyOnceWith(1.5)
+  })
+
+  it('stacks the reader bar over the floating buttons, so an open panel stays reachable', () => {
+    render(<ReadAllNewsPage initialItems={items(1)} totalItems={1} />)
+
+    // Same z-index: the later element is on top.
+    const bar = document.querySelector('[data-reader-floating]') as HTMLElement
+    expect(bar).toHaveClass('z-40')
+    expect(floatingButtons()).toHaveClass('z-40')
+    expect(floatingButtons()!.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('strip follows a section advance', async () => {

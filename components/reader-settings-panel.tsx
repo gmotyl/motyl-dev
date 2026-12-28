@@ -45,7 +45,8 @@ export function ReaderSettingsPanel({
         // An Escape already used up inside the panel is not a request to close it.
         if (event.key === 'Escape' && !event.defaultPrevented) onClose()
       }}
-      className="mb-2 space-y-2 rounded-lg border border-border bg-background p-2.5 text-sm"
+      // The one part of the bar that gives way on a short screen (see the bar).
+      className="mb-2 min-h-16 space-y-2 overflow-y-auto overscroll-contain rounded-lg border border-border bg-background p-2.5 text-sm"
     >
       <div className="flex items-center gap-3">
         <span id={speedLabelId} className="w-12 shrink-0 text-muted-foreground">

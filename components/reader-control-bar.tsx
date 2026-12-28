@@ -1,17 +1,25 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useRef, useState } from 'react'
 
 import {
   ContinuousReaderControls,
   type ContinuousReaderControlsProps,
 } from '@/components/continuous-reader-controls'
 import { ReaderDiagnosticPanel } from '@/components/reader-diagnostic-panel'
+import { ReaderSettingsPanel } from '@/components/reader-settings-panel'
 import { ReaderVoteStrip, type ReaderVoteStripProps } from '@/components/reader-vote-strip'
 import { useReaderLifecycleLog } from '@/hooks/use-reader-lifecycle-log'
 import { applyReaderLogParam } from '@/lib/reader/diagnostic-flag'
+import type { ReadingRate } from '@/lib/reader/rate'
+import { cn } from '@/lib/utils'
 
-export type ReaderControlBarProps = ContinuousReaderControlsProps & {
+export type ReaderControlBarProps = Omit<
+  ContinuousReaderControlsProps,
+  'settingsOpen' | 'settingsPanelId' | 'onToggleSettings' | 'settingsButtonRef'
+> & {
+  onRateChange: (rate: ReadingRate) => void
+  isSuperAdmin: boolean
   /** The reader's current error, shown above the controls and in the diagnostic panel. */
   error?: Error | null
   /**
@@ -54,7 +62,22 @@ function usePersistedReaderLogParam(): void {
   )
 }
 
-export function ReaderControlBar({ error = null, vote, ...controlsProps }: ReaderControlBarProps) {
+export function ReaderControlBar({
+  error = null,
+  vote,
+  onRateChange,
+  isSuperAdmin,
+  ...controlsProps
+}: ReaderControlBarProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const settingsPanelId = useId()
+  const settingsButtonRef = useRef<HTMLButtonElement>(null)
+  const closeSettings = () => {
+    setSettingsOpen(false)
+    // Safari does not focus a button on click, so this is not only for Escape.
+    settingsButtonRef.current?.focus()
+  }
+
   usePersistedReaderLogParam()
   // Mounted HERE, once, because this bar is the single floating control used by
   // BOTH the single News page and Read All News. Per host it would attach a
@@ -66,7 +89,13 @@ export function ReaderControlBar({ error = null, vote, ...controlsProps }: Reade
     // bar's edge: the tab is on top and would take taps meant for Play.
     <div
       data-reader-floating
-      className="fixed bottom-[var(--reader-bar-offset)] left-2 right-2 z-40 rounded-xl border border-border bg-background/95 p-2 shadow-2xl backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:left-auto sm:right-4 sm:w-[min(42rem,calc(100vw-2rem))] lg:bottom-6"
+      className={cn(
+        'fixed bottom-[var(--reader-bar-offset)] left-2 right-2 z-40 rounded-xl border border-border bg-background/95 p-2 shadow-2xl backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:left-auto sm:right-4 sm:w-[min(42rem,calc(100vw-2rem))] lg:bottom-6',
+        // Anchored at the bottom, the open bar would grow off the top of a short
+        // screen: it stops 0.5rem below it, and the settings panel scrolls.
+        settingsOpen &&
+          'flex max-h-[calc(100dvh-var(--reader-bar-offset)-0.5rem)] flex-col overflow-y-auto lg:max-h-[calc(100dvh-2rem)]'
+      )}
     >
       {/* Above the controls: the panel brings its own `mb-2` and no
           positioning, and below them it would push the thumb targets off the
@@ -92,7 +121,23 @@ export function ReaderControlBar({ error = null, vote, ...controlsProps }: Reade
           <ReaderVoteStrip {...vote} />
         </div>
       )}
-      <ContinuousReaderControls {...controlsProps} />
+      {settingsOpen && (
+        <ReaderSettingsPanel
+          id={settingsPanelId}
+          rate={controlsProps.rate}
+          onRateChange={onRateChange}
+          isPlaying={controlsProps.isPlaying}
+          isSuperAdmin={isSuperAdmin}
+          onClose={closeSettings}
+        />
+      )}
+      <ContinuousReaderControls
+        {...controlsProps}
+        settingsOpen={settingsOpen}
+        settingsPanelId={settingsPanelId}
+        onToggleSettings={() => (settingsOpen ? closeSettings() : setSettingsOpen(true))}
+        settingsButtonRef={settingsButtonRef}
+      />
     </div>
   )
 }

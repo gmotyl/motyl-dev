@@ -537,6 +537,9 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
           onNext={reader.next}
           error={reader.error}
           vote={vote}
+          rate={reader.rate}
+          onRateChange={reader.setRate}
+          isSuperAdmin={session?.user?.isSuperAdmin === true}
         />
       )}
 
