@@ -37,6 +37,7 @@ type ReaderHarness = {
   setRate: Mock<(rate: number) => void>
 }
 type MarkReadDialogProps = {
+  open: boolean
   items: Array<{ slug: string; title: string }>
   currentlyReadingSlug?: string | null
   onConfirm: (slugs: string[]) => void
@@ -668,6 +669,55 @@ describe('ReadAllNewsPage continuous reader', () => {
     expect(scrollTo).toHaveBeenCalledWith({ top: 0 })
     expect(screen.queryByText('News 1')).not.toBeInTheDocument()
     expect(screen.getByText('News 2')).toBeInTheDocument()
+  })
+
+  describe('clicking an internal link with an article scrolled past', () => {
+    /** Clicks a link to /blog; tells whether the click got through to it unprevented. */
+    const clickBlog = (init: MouseEventInit = {}, target?: string) => {
+      const reached = vi.fn()
+      render(
+        <>
+          <a
+            href="/blog"
+            target={target}
+            onClick={(event) => {
+              reached(event.defaultPrevented)
+              // jsdom cannot follow a link, so the click ends here.
+              event.preventDefault()
+            }}
+          >
+            Blog
+          </a>
+          <ReadAllNewsPage initialItems={items(2)} totalItems={2} />
+        </>
+      )
+      act(() => scrollPast('news-1'))
+      fireEvent.click(screen.getByRole('link', { name: 'Blog' }), init)
+      return reached
+    }
+
+    it.each([
+      ['Ctrl', { ctrlKey: true }],
+      ['Cmd', { metaKey: true }],
+      ['Shift', { shiftKey: true }],
+      ['Alt', { altKey: true }],
+    ])('leaves a %s-click to the browser', (_key, init) => {
+      const reached = clickBlog(init)
+      expect(latestMarkReadDialogProps?.open).toBe(false)
+      expect(reached.mock.calls).toEqual([[false]])
+    })
+
+    it('leaves a link that opens a new tab to the browser', () => {
+      const reached = clickBlog({}, '_blank')
+      expect(latestMarkReadDialogProps?.open).toBe(false)
+      expect(reached.mock.calls).toEqual([[false]])
+    })
+
+    it('a plain click asks which articles to mark first', () => {
+      const reached = clickBlog()
+      expect(latestMarkReadDialogProps?.open).toBe(true)
+      expect(reached).not.toHaveBeenCalled()
+    })
   })
 
   describe('unseen count after mark read', () => {
