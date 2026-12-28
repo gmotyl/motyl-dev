@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('@/lib/auth/require-super-admin', () => ({ requireSuperAdmin: vi.fn(async () => undefined) }))
 vi.mock('@/lib/trends/trends', () => ({ getHomepageFeed: vi.fn(async () => ({ trendings: [], lastWeekSummary: null })) }))
 vi.mock('@/components/trending-list', () => ({ TrendingList: () => <div data-testid="trending-list" /> }))

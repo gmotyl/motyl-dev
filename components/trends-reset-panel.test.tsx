@@ -3,6 +3,9 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderToString } from 'react-dom/server'
 
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }))
+
 import { TrendsResetPanel } from './trends-reset-panel'
 
 const fetchMock = vi.fn()
@@ -21,6 +24,7 @@ beforeEach(() => {
   // Only the date: user-event needs real timers.
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 24, 12) })
   fetchMock.mockReset()
+  refresh.mockReset()
   vi.stubGlobal('fetch', fetchMock)
 })
 
@@ -77,5 +81,38 @@ describe('TrendsResetPanel', () => {
 
     expect(await screen.findByText('Reset failed: Failed to reset weekly votes')).toBeVisible()
     expect(resetButton()).toBeEnabled()
+  })
+
+  it('refreshes the page once after a successful reset and keeps the success message', async () => {
+    fetchMock.mockResolvedValue(answer(200, { success: true }))
+    const { rerender } = render(<TrendsResetPanel />)
+
+    await confirmReset()
+
+    expect(await screen.findByText(/were archived and reset successfully/)).toBeVisible()
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    rerender(<TrendsResetPanel />)
+    expect(screen.getByText(/were archived and reset successfully/)).toBeVisible()
+  })
+
+  it('does not refresh the page after a failed reset', async () => {
+    fetchMock.mockResolvedValue(answer(500, { error: 'Failed to reset weekly votes' }))
+    render(<TrendsResetPanel />)
+
+    await confirmReset()
+
+    expect(await screen.findByText(/^Reset failed:/)).toBeVisible()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('does not refresh the page when the reset request is rejected', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'))
+    render(<TrendsResetPanel />)
+
+    await confirmReset()
+
+    expect(await screen.findByText(/^Reset failed: Network error/)).toBeVisible()
+    expect(refresh).not.toHaveBeenCalled()
   })
 })

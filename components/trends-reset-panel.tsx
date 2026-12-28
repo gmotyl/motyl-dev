@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useSyncExternalStore } from "react"
+import { useRouter } from "next/navigation"
 import { RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,6 +25,7 @@ const noWeekOnServer = () => null
 type ResetState = "idle" | "loading" | "success" | "error"
 
 export function TrendsResetPanel() {
+  const router = useRouter()
   const currentWeek = useSyncExternalStore(subscribeToNothing, currentWeekKey, noWeekOnServer)
   const [state, setState] = useState<ResetState>("idle")
   const [errorMessage, setErrorMessage] = useState<string>("")
@@ -43,6 +45,8 @@ export function TrendsResetPanel() {
       }
 
       setState("success")
+      // The vote list on the page is server-rendered and still holds the deleted votes.
+      router.refresh()
     } catch {
       setErrorMessage("Network error — could not reach server")
       setState("error")
