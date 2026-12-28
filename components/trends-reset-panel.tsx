@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useSyncExternalStore } from "react"
+import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -15,20 +15,23 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { isoWeekKey } from "@/lib/trends/iso-week"
-
-const subscribeToNothing = () => () => {}
-const currentWeekKey = () => isoWeekKey(new Date())
-/** The server's clock may be in another week, so its HTML carries no week. */
-const noWeekOnServer = () => null
 
 type ResetState = "idle" | "loading" | "success" | "error"
 
-export function TrendsResetPanel() {
+interface TrendsResetPanelProps {
+  /**
+   * The server's current week ("2026-w52"), the one the reset API archives.
+   * The browser's clock may be in another week around Monday midnight.
+   */
+  week: string
+}
+
+export function TrendsResetPanel({ week }: TrendsResetPanelProps) {
   const router = useRouter()
-  const currentWeek = useSyncExternalStore(subscribeToNothing, currentWeekKey, noWeekOnServer)
   const [state, setState] = useState<ResetState>("idle")
   const [errorMessage, setErrorMessage] = useState<string>("")
+  /** From the API: a page left open past midnight may archive a later week. */
+  const [archivedWeek, setArchivedWeek] = useState(week)
 
   async function handleReset() {
     setState("loading")
@@ -44,6 +47,7 @@ export function TrendsResetPanel() {
         return
       }
 
+      setArchivedWeek(data.archived?.week ?? week)
       setState("success")
       // The vote list on the page is server-rendered and still holds the deleted votes.
       router.refresh()
@@ -56,11 +60,9 @@ export function TrendsResetPanel() {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3">
-        {currentWeek && (
-          <span className="text-sm tabular-nums text-muted-foreground">
-            {`Week ${currentWeek.toUpperCase()}`}
-          </span>
-        )}
+        <span className="text-sm tabular-nums text-muted-foreground">
+          {`Week ${week.toUpperCase()}`}
+        </span>
         <AlertDialog>
           <AlertDialogTrigger asChild>
             <Button
@@ -78,7 +80,7 @@ export function TrendsResetPanel() {
               <AlertDialogTitle>Reset weekly votes?</AlertDialogTitle>
               <AlertDialogDescription>
                 This will archive current week{" "}
-                <span className="font-mono font-medium">{currentWeek}</span> votes
+                <span className="font-mono font-medium">{week}</span> votes
                 and reset the counter. Archived votes remain accessible in the
                 trends archive. This action cannot be undone.
               </AlertDialogDescription>
@@ -98,7 +100,7 @@ export function TrendsResetPanel() {
 
       {state === "success" && (
         <p className="text-sm text-green-600 dark:text-green-400 bg-green-500/10 rounded px-3 py-2">
-          Weekly votes for <span className="font-mono">{currentWeek}</span> were
+          Weekly votes for <span className="font-mono">{archivedWeek}</span> were
           archived and reset successfully.
         </p>
       )}

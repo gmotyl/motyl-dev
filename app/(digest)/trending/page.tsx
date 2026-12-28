@@ -1,5 +1,5 @@
 import { requireSuperAdmin } from '@/lib/auth/require-super-admin'
-import { getHomepageFeed } from '@/lib/trends/trends'
+import { getCurrentWeek, getHomepageFeed } from '@/lib/trends/trends'
 import { TrendingList } from '@/components/trending-list'
 import { TrendsResetPanel } from '@/components/trends-reset-panel'
 
@@ -20,6 +20,7 @@ export default async function TrendingPage() {
   await requireSuperAdmin('/trending')
 
   const feed = await getHomepageFeed().catch(() => ({ trendings: [], lastWeekSummary: null }))
+  const week = await getCurrentWeek()
 
   return (
     <div className="space-y-10">
@@ -33,7 +34,7 @@ export default async function TrendingPage() {
             Links accumulating votes toward the next issue.
           </p>
         </div>
-        <TrendsResetPanel />
+        <TrendsResetPanel week={week} />
       </section>
 
       <div className="space-y-3">
