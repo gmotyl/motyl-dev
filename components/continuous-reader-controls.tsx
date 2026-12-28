@@ -1,7 +1,9 @@
 'use client'
 
-import { BookCheck, ChevronDown, Loader2, Pause, Play } from 'lucide-react'
+import type { Ref } from 'react'
+import { BookCheck, ChevronDown, Loader2, Pause, Play, Settings } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { formatRate, type ReadingRate } from '@/lib/reader/rate'
 import { cn } from '@/lib/utils'
 
 export interface ContinuousReaderControlsProps {
@@ -18,6 +20,13 @@ export interface ContinuousReaderControlsProps {
   onMarkRead?: () => void
   onPlayPause: () => void
   onNext: () => void
+  rate: ReadingRate
+  settingsOpen: boolean
+  /** The settings panel's id. The panel exists only while `settingsOpen`. */
+  settingsPanelId: string
+  onToggleSettings: () => void
+  /** Lets the owner of the panel give the settings button its focus back. */
+  settingsButtonRef?: Ref<HTMLButtonElement>
   className?: string
 }
 
@@ -31,6 +40,11 @@ export function ContinuousReaderControls({
   onMarkRead,
   onPlayPause,
   onNext,
+  rate,
+  settingsOpen,
+  settingsPanelId,
+  onToggleSettings,
+  settingsButtonRef,
   className,
 }: ContinuousReaderControlsProps) {
   const playLabel = isPlaying ? 'Pause' : 'Play'
@@ -49,11 +63,12 @@ export function ContinuousReaderControls({
         variant="outline"
         onClick={onMarkRead}
         disabled={markReadDisabled}
-        className="min-h-[56px] flex-1 gap-2"
+        className="min-h-[56px] flex-1 gap-2 px-1 sm:px-4"
         aria-label="Mark read"
         data-reader-action="mark-read"
       >
-        <BookCheck className="h-5 w-5" aria-hidden="true" />
+        {/* Without the icon the label stays on one line beside three controls. */}
+        <BookCheck className="hidden h-5 w-5 sm:block" aria-hidden="true" />
         Mark read
       </Button>
 
@@ -62,7 +77,7 @@ export function ContinuousReaderControls({
         variant={isPlaying ? 'default' : 'outline'}
         onClick={onPlayPause}
         disabled={!canPlay}
-        className="min-h-[56px] flex-1 gap-2"
+        className="min-h-[56px] flex-1 gap-2 px-1 sm:px-4"
         aria-label={playName}
         title={engineFallback ? playName : undefined}
         aria-pressed={isPlaying}
@@ -103,12 +118,27 @@ export function ContinuousReaderControls({
         variant="outline"
         onClick={onNext}
         disabled={!canNext}
-        className="min-h-[56px] flex-1 gap-2"
+        className="min-h-[56px] flex-1 gap-2 px-1 sm:px-4"
         aria-label="Next"
         data-reader-action="next"
       >
         Next
         <ChevronDown className="h-5 w-5" aria-hidden="true" />
+      </Button>
+
+      <Button
+        ref={settingsButtonRef}
+        type="button"
+        variant="outline"
+        onClick={onToggleSettings}
+        className="min-h-[56px] w-14 shrink-0 flex-col gap-0.5 border-primary/35 px-0 text-xs font-bold tabular-nums text-primary"
+        aria-label={`Reading settings, speed ${formatRate(rate)}`}
+        aria-expanded={settingsOpen}
+        aria-controls={settingsOpen ? settingsPanelId : undefined}
+        data-reader-action="settings"
+      >
+        <Settings aria-hidden="true" />
+        {formatRate(rate)}
       </Button>
     </div>
   )

@@ -1,5 +1,5 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { useLayoutEffect } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -497,6 +497,65 @@ describe('useTTS starvation at the reading speed', () => {
       expect(result.current.isPlaying).toBe(true)
     }
   )
+
+  it('a short first unit of the next section still plays when every prefetch fails at rate 2', async () => {
+    // On a continued timeline the section's unit 0 is not the carrier's unit 0,
+    // so its start has to be looked up in the section's own numbering.
+    window.localStorage.setItem(TTS_RATE_STORAGE_KEY, '2')
+    const NEXT_UNITS = ['d', 'e', 'f'].map((ch) => ch.repeat(10))
+    vi.mocked(synthesizeSpeech).mockImplementation(async (text: string) => {
+      if (text === NEXT_UNITS[1] || text === NEXT_UNITS[2]) {
+        throw new Error('[test] synthesis failed')
+      }
+      return new ArrayBuffer(8)
+    })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onError = vi.fn()
+    const { result } = renderHook(() => {
+      const [section, setSection] = useState({ units: UNITS, continues: false })
+      const playbackRef = useRef<ReturnType<typeof useTTS> | null>(null)
+      const playback = useTTS('content', {
+        units: section.units,
+        continueTimeline: section.continues,
+        onError,
+        onComplete: useCallback(() => {
+          playbackRef.current?.stop()
+          setSection({ units: NEXT_UNITS, continues: true })
+        }, []),
+      })
+      playbackRef.current = playback
+      return playback
+    })
+    await act(async () => {
+      await result.current.play()
+    })
+    await waitFor(() => expect(mse.appended).toEqual([0, 1, 2]))
+    await emitTimeUpdate(12)
+    await emitTimeUpdate(22)
+    await emitTimeUpdate(29.95)
+    expect(result.current.isPlaying).toBe(false)
+
+    mse.spanSeconds = 0.9
+    await act(async () => {
+      await result.current.play()
+    })
+    await settle()
+    // The same timeline, continued: the new unit occupies [30, 30.9).
+    expect(mse.created).toBe(1)
+    expect(mse.appended).toEqual([0, 1, 2, 3])
+    const requestsFor = (unit: string) =>
+      vi.mocked(synthesizeSpeech).mock.calls.filter(([text]) => text === unit).length
+    expect(NEXT_UNITS.map(requestsFor)).toEqual([1, 1, 1])
+
+    await emitWaiting(30)
+    for (let i = 0; i < 5; i += 1) await settle()
+
+    expect(onError).not.toHaveBeenCalled()
+    expect(result.current.isPlaying).toBe(true)
+    expect(result.current.currentChunkIndex).toBe(0)
+    // Not taken for a starvation, so nothing was retried toward the cap.
+    expect(NEXT_UNITS.map(requestsFor)).toEqual([1, 1, 1])
+  })
 
   it('completes the article when the element starves short of the tolerance at rate 2', async () => {
     window.localStorage.setItem(TTS_RATE_STORAGE_KEY, '2')

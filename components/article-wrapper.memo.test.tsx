@@ -60,6 +60,8 @@ vi.mock('@/hooks/use-continuous-reader', () => ({
   useContinuousReader: () => readerReturn,
 }))
 
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }))
+
 vi.mock('@/hooks/use-section-visibility', () => ({
   useSectionVisibility: () => ({
     hiddenSections: new Set(),
