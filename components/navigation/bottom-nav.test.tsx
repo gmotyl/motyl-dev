@@ -153,6 +153,44 @@ describe('BottomNav — where it shows', () => {
   })
 })
 
+describe('BottomNav — the raised Read tab and the reader bar', () => {
+  /** Tailwind spacing step of the one class matching `pattern`, in px. */
+  const step = (element: Element, pattern: RegExp) => {
+    const values = [...element.classList].flatMap((name) => pattern.exec(name)?.[1] ?? [])
+    expect(values).toHaveLength(1)
+    return Number(values[0]) * 4
+  }
+
+  it('the reader bar offset clears the circle, its ring and the count badge', () => {
+    mockUseUnseenCount.mockReturnValue(128)
+    renderBar('owner')
+    const circle = bar().querySelector('[data-raised]')!
+    const label = within(readTab()).getByText('Read')
+    const badge = within(readTab()).getByText('128')
+    expect(label).toHaveClass('text-xs')
+    expect(bar()).toHaveClass('border-t')
+
+    // jsdom has no layout, so this repeats the flex arithmetic: the column
+    // (circle less its negative margin, plus the label) is centred in the bar
+    // under its 1px border. text-xs has a 16px line.
+    const navHeight = step(bar(), /^h-(\d+)$/)
+    const lift = step(circle, /^-mt-(\d+)$/)
+    const column = step(circle, /^h-(\d+)$/) - lift + step(label, /^mt-(\d+)$/) + 16
+    const circleTop = 1 + (navHeight - 1 - column) / 2 - lift
+    const ring = step(circle, /^ring-(\d+)$/) / 4
+    const aboveCircle = Math.max(ring, step(badge, /^-top-([\d.]+)$/))
+    const reach = navHeight - circleTop + aboveCircle
+
+    const css = readFileSync('app/globals.css', 'utf8')
+    const offset = /--reader-bar-offset: ([\d.]+)rem;/.exec(css)
+    expect(offset).not.toBeNull()
+    const gap = Number(offset![1]) * 16 - reach
+    // Clear of the tab, and not floating far above it.
+    expect(gap).toBeGreaterThanOrEqual(4)
+    expect(gap).toBeLessThanOrEqual(12)
+  })
+})
+
 describe('BottomNav — active tab', () => {
   it.each([
     // Third of four tabs -> 50% + 12.5%.

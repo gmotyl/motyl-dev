@@ -669,17 +669,17 @@ describe('ReadAllNewsPage continuous reader', () => {
       patternName: 'pattern-1',
     })
     // The taller bar reserves its strip (52px + 8px gap) on top of the old padding.
-    // The bottom bar shows below lg, so its share of the offset ends at lg.
-    expect(screen.getByRole('main')).toHaveClass('pb-[15.75rem]', 'lg:pb-[5.75rem]')
-    expect(floatingButtons()).toHaveClass('bottom-[14.75rem]', 'lg:bottom-[10.75rem]')
+    // The bottom bar shows below lg, so --reader-bar-offset ends at lg.
+    expect(screen.getByRole('main')).toHaveClass('pb-[calc(var(--reader-bar-offset)+11.75rem)]', 'lg:pb-[5.75rem]')
+    expect(floatingButtons()).toHaveClass('bottom-[calc(var(--reader-bar-offset)+10.75rem)]', 'lg:bottom-[10.75rem]')
   })
 
   it('clears the bottom bar and the reader bar below lg without a vote strip', () => {
     render(<ReadAllNewsPage initialItems={[]} totalItems={0} />)
 
     expect(screen.queryByTestId('reader-vote-strip')).not.toBeInTheDocument()
-    expect(screen.getByRole('main')).toHaveClass('pb-48', 'lg:pb-8')
-    expect(floatingButtons()).toHaveClass('bottom-[11rem]', 'lg:bottom-[7rem]')
+    expect(screen.getByRole('main')).toHaveClass('pb-[calc(var(--reader-bar-offset)+8rem)]', 'lg:pb-8')
+    expect(floatingButtons()).toHaveClass('bottom-[calc(var(--reader-bar-offset)+7rem)]', 'lg:bottom-[7rem]')
   })
 
   it('strip follows a section advance', async () => {

@@ -170,6 +170,17 @@ body {
   color: rgb(255 255 255 / 0.7) !important;
 }
 
+/*
+ * Below lg: distance from the screen bottom to the reader control bar. It clears
+ * the bottom bar (4rem) and what its raised Read tab and count badge reach above
+ * it (19.5px), and leaves an 8.5px gap: 4rem + 1.75rem. No safe-area term: the
+ * bottom bar takes the inset inside its fixed 4rem. Whatever stacks on the reader
+ * bar adds to this value. From lg up nothing uses it.
+ */
+:root {
+  --reader-bar-offset: 5.75rem;
+}
+
 /* Clearance for the bottom bar, shown below Tailwind's lg */
 @media (max-width: 1023px) {
   main {

@@ -28,7 +28,7 @@ describe('ContentPage — clearance for the floating bars', () => {
   it('a News Article clears the bottom bar and the reader bar below lg', async () => {
     render(await ContentPage({ article: article(ItemType.News), prevArticle: null, nextArticle: null }))
 
-    expect(screen.getByRole('main')).toHaveClass('pb-[13.75rem]', 'lg:pb-[3.75rem]')
+    expect(screen.getByRole('main')).toHaveClass('pb-[calc(var(--reader-bar-offset)+9.75rem)]', 'lg:pb-[3.75rem]')
     expect(screen.getByRole('main')).not.toHaveClass('sm:pb-[3.75rem]')
   })
 

@@ -86,14 +86,14 @@ describe('ReaderControlBar', () => {
 
     const wrapper = container.querySelector('[data-reader-floating]')
     expect(wrapper).not.toBeNull()
-    expect(wrapper).toHaveClass('fixed', 'bottom-16', 'sm:right-4')
+    expect(wrapper).toHaveClass('fixed', 'bottom-[var(--reader-bar-offset)]', 'sm:right-4')
   })
 
   it('the reader control bar offsets for the bottom bar below lg', () => {
     const { container } = render(<ReaderControlBar {...baseProps} />)
 
     const wrapper = container.querySelector('[data-reader-floating]')
-    expect(wrapper).toHaveClass('bottom-16', 'lg:bottom-6')
+    expect(wrapper).toHaveClass('bottom-[var(--reader-bar-offset)]', 'lg:bottom-6')
     expect(wrapper).not.toHaveClass('sm:bottom-6')
   })
 
