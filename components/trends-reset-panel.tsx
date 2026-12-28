@@ -1,7 +1,7 @@
 "use client"
 
-import { useState } from "react"
-import { RotateCcw, AlertTriangle } from "lucide-react"
+import { useState, useSyncExternalStore } from "react"
+import { RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   AlertDialog,
@@ -14,30 +14,17 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
+import { isoWeekKey } from "@/lib/trends/iso-week"
 
-/** Pure client-side equivalent of lib/trends.ts getCurrentWeek() */
-function getClientCurrentWeek(): string {
-  const date = new Date()
-  const day = date.getDay()
-  const diff = date.getDate() - day + (day === 0 ? -3 : 4)
-  const thursday = new Date(date.getFullYear(), date.getMonth(), diff)
-  const year = thursday.getFullYear()
-  const jan4 = new Date(year, 0, 4)
-  const jan4Day = jan4.getDay()
-  const jan4Diff = jan4.getDate() - jan4Day + (jan4Day === 0 ? -3 : 4)
-  const weekOneThursday = new Date(year, 0, jan4Diff)
-  const msPerWeek = 7 * 24 * 60 * 60 * 1000
-  const weekNum =
-    Math.floor(
-      (thursday.getTime() - weekOneThursday.getTime()) / msPerWeek
-    ) + 1
-  return `${year}-w${String(weekNum).padStart(2, "0")}`
-}
+const subscribeToNothing = () => () => {}
+const currentWeekKey = () => isoWeekKey(new Date())
+/** The server's clock may be in another week, so its HTML carries no week. */
+const noWeekOnServer = () => null
 
 type ResetState = "idle" | "loading" | "success" | "error"
 
 export function TrendsResetPanel() {
-  const currentWeek = getClientCurrentWeek()
+  const currentWeek = useSyncExternalStore(subscribeToNothing, currentWeekKey, noWeekOnServer)
   const [state, setState] = useState<ResetState>("idle")
   const [errorMessage, setErrorMessage] = useState<string>("")
 
@@ -63,17 +50,46 @@ export function TrendsResetPanel() {
   }
 
   return (
-    <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-4 space-y-3">
-      <div className="flex items-start gap-3">
-        <div className="flex items-center justify-center w-10 h-10 rounded-full bg-red-500/10 shrink-0">
-          <AlertTriangle className="h-5 w-5 text-red-500" />
-        </div>
-        <div>
-          <p className="font-medium text-sm">Reset Weekly Votes</p>
-          <p className="text-sm text-muted-foreground">
-            Current week: <span className="font-mono">{currentWeek}</span>
-          </p>
-        </div>
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        {currentWeek && (
+          <span className="text-sm tabular-nums text-muted-foreground">
+            {`Week ${currentWeek.toUpperCase()}`}
+          </span>
+        )}
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="gap-2"
+              disabled={state === "loading" || state === "success"}
+            >
+              <RotateCcw className="h-4 w-4" />
+              {state === "loading" ? "Resetting…" : "Reset weekly votes"}
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Reset weekly votes?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This will archive current week{" "}
+                <span className="font-mono font-medium">{currentWeek}</span> votes
+                and reset the counter. Archived votes remain accessible in the
+                trends archive. This action cannot be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={handleReset}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                Yes, reset votes
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
 
       {state === "success" && (
@@ -88,40 +104,6 @@ export function TrendsResetPanel() {
           Reset failed: {errorMessage}
         </p>
       )}
-
-      <AlertDialog>
-        <AlertDialogTrigger asChild>
-          <Button
-            variant="destructive"
-            size="sm"
-            className="w-full gap-2"
-            disabled={state === "loading" || state === "success"}
-          >
-            <RotateCcw className="h-4 w-4" />
-            {state === "loading" ? "Resetting…" : "Reset Weekly Votes"}
-          </Button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Reset weekly votes?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will archive current week{" "}
-              <span className="font-mono font-medium">{currentWeek}</span> votes
-              and reset the counter. Archived votes remain accessible in the
-              trends archive. This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleReset}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Yes, reset votes
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   )
 }
