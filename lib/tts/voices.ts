@@ -19,7 +19,8 @@ function getBrowserStorage(): Storage | null {
   }
 }
 
-function readStorage(key: string): string | null {
+/** Reads a browser preference; null when it is absent or storage is unavailable. */
+export function readStorage(key: string): string | null {
   try {
     return getBrowserStorage()?.getItem(key) ?? null
   } catch {
@@ -27,7 +28,8 @@ function readStorage(key: string): string | null {
   }
 }
 
-function writeStorage(key: string, value: string): void {
+/** Writes a browser preference; a no-op when storage is unavailable. */
+export function writeStorage(key: string, value: string): void {
   try {
     getBrowserStorage()?.setItem(key, value)
   } catch {
