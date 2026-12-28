@@ -2,7 +2,7 @@
  * Cycle Reset: archive the live Trending Links into TrendsArchive and clear TrendsVotes.
  * Run manually after the Newsletter Issue PR has been merged.
  *
- * Delegates to the same `resetWeeklyVotes()` the /me reset panel uses, so both paths
+ * Delegates to the same `resetWeeklyVotes()` the /trending reset panel uses, so both paths
  * clear every live vote (sentinel week `current`, ADR 0004) and archive the total under
  * the real ISO week label.
  *
