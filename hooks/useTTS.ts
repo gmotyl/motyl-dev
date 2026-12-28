@@ -37,6 +37,7 @@ import { createSrcSwapCarrier } from '@/lib/reader/src-swap-carrier'
 import { isMseAudioSupported } from '@/lib/reader/mse-carrier'
 import { createMsePlaybackCarrier } from '@/lib/reader/mse-playback-carrier'
 import { createBoundaryTracker, type BoundaryTracker } from '@/lib/reader/boundary-tracker'
+import { readRate, writeRate, type ReadingRate } from '@/lib/reader/rate'
 import type { UnitSpan, UnitTimeline } from '@/lib/reader/unit-timeline'
 
 export interface TTSState {
@@ -207,6 +208,13 @@ export interface TTSPlayback extends TTSState {
    * false for a plain Edge session.
    */
   engineFallback: boolean
+  /** The reading speed. 1 on the server and in the first render, then the stored one. */
+  rate: ReadingRate
+  /**
+   * Store the reading speed and apply it to the element, playing or not. It
+   * restarts nothing: speed is a playback rate, never an input to synthesis.
+   */
+  setRate: (rate: ReadingRate) => void
 }
 
 /** A session engine plus the voice it speaks with when that is OmniVoice. */
@@ -325,11 +333,25 @@ const END_OF_CONTENT_TOLERANCE_SECONDS = 0.1
  * it measures is the one the end-of-content comment warns about: where a
  * starved element's clock stops is a property of the sink, ~0.1 s short on the
  * device that produced the log and more over Bluetooth — exactly the margin
- * 0.1 s would miss. Half a second covers the sink and is still far shorter
- * than any real unit, so a playhead at a unit's first sample cannot be inside
- * it.
+ * 0.1 s would miss.
+ *
+ * The value is for playback at 1x. The sink's latency is wall-clock time and
+ * the reading is in media seconds, so the gap also SCALES WITH THE RATE:
+ * 0.2-0.4 s measured at 1x, 0.45 s and more at 2x. `waitingAtAppendedEnd`
+ * multiplies by the element's rate, and never goes below the 1x value.
+ *
+ * The scaled window is only for a playhead past its unit's start. A short last
+ * appended unit (up to 1 s at 2x) has its own first sample inside that window,
+ * and the `waiting` every start produces would read as a starvation. That is
+ * not harmless: until the first live tick clears the state, every failed
+ * synthesis counts toward the failure cap, and a few quick ones end the session
+ * while the unit still plays. At the start the 1x value holds, so only a unit
+ * of half a second or less is still exposed.
  */
 const STARVED_AT_END_TOLERANCE_SECONDS = 0.5
+
+/** How far past a unit's first sample a browser may report a start there. */
+const UNIT_START_EPSILON_SECONDS = 0.05
 
 export function useTTS(content: string, options: UseTTSOptions = {}) {
   const { voice, units, continueTimeline, onProgress, onComplete, onError } = options
@@ -695,6 +717,40 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
     fetchingRef.current = new Set()
   }, [])
 
+  /**
+   * The reading speed. The ref is what the element is given, the state is what
+   * the caller shows. The ref is filled on first need — always in an effect or
+   * a handler, never during render — so an element created before the state has
+   * caught up with the storage still starts at the stored speed, and a speed
+   * chosen while storage is unavailable still holds for this page.
+   */
+  const rateRef = useRef<ReadingRate | null>(null)
+  const [rate, setRateState] = useState<ReadingRate>(1)
+  const currentRate = useCallback((): ReadingRate => (rateRef.current ??= readRate()), [])
+  const applyRate = useCallback(
+    (element: HTMLAudioElement) => {
+      // Both: every new source (and `load()`) resets the element's
+      // `playbackRate` to its `defaultPlaybackRate`.
+      element.defaultPlaybackRate = currentRate()
+      element.playbackRate = currentRate()
+    },
+    [currentRate]
+  )
+  const setRate = useCallback(
+    (next: ReadingRate) => {
+      rateRef.current = next
+      writeRate(next)
+      if (audioElementRef.current) applyRate(audioElementRef.current)
+      // The commit this causes is also what tells the OS media session.
+      setRateState(next)
+    },
+    [applyRate]
+  )
+  // After mount rather than as the initial state: the server cannot know it.
+  useEffect(() => {
+    setRateState(currentRate())
+  }, [currentRate])
+
   // Create (once) the single element every unit plays through. Created
   // imperatively rather than rendered by React so nothing about the reader's
   // render tree can remount it mid-article and drop the OS media session.
@@ -709,6 +765,7 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
       // the next unit's blob is already local — 'auto' lets the element decode
       // its head immediately so the swap at `ended` is inaudible.
       element.preload = 'auto'
+      applyRate(element)
       // The authoritative progress clock. requestAnimationFrame is frozen while
       // the page is hidden, so this (~4Hz) is the only thing that keeps the
       // `progress` / `currentTime` STATE moving with the screen off — the whole
@@ -748,7 +805,7 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
       getCarrier().attach(element)
     }
     return audioElementRef.current
-  }, [getCarrier])
+  }, [applyRate, getCarrier])
 
   /**
    * Spend the user gesture on the element, synchronously, before anything is
@@ -1903,9 +1960,14 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
    * drain, so its stored value may still point at a unit the carrier holds.
    */
   const waitingAtAppendedEnd = useCallback(
-    (currentTime: number): boolean => {
+    ({ currentTime, playbackRate }: HTMLMediaElement): boolean => {
       const timeline = getLiveTimeline()
-      if (timeline.end() - currentTime > STARVED_AT_END_TOLERANCE_SECONDS) return false
+      const unitStart = timeline.startOf(currentChunkIndexRef.current)
+      const atUnitStart =
+        unitStart !== null && currentTime <= unitStart + UNIT_START_EPSILON_SECONDS
+      const tolerance =
+        STARVED_AT_END_TOLERANCE_SECONDS * (atUnitStart ? 1 : Math.max(1, playbackRate))
+      if (timeline.end() - currentTime > tolerance) return false
       let index = appendCursorRef.current
       while (carrierHasUnit(index) || skippedAppendsRef.current.has(index)) index += 1
       return index < chunksRef.current.length
@@ -2066,12 +2128,13 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
       // not hold. A session seated AT the gap — a resume after a pause there —
       // has no tick behind it and never gets one (its clock is stopped), so
       // without this leg nothing would ever ask for the unit again. A start
-      // cannot pass it: the playhead is then at the new unit's first sample,
-      // a whole unit short of the timeline's end.
+      // does not pass it: the playhead is then at the new unit's first sample,
+      // a whole unit short of the timeline's end (for a very short unit, see
+      // STARVED_AT_END_TOLERANCE_SECONDS).
       if (
         starved &&
         starvedRef.current === null &&
-        (lastLiveTickRef.current !== null || waitingAtAppendedEnd(element.currentTime))
+        (lastLiveTickRef.current !== null || waitingAtAppendedEnd(element))
       ) {
         starvedRef.current = { at: element.currentTime }
         logReaderEvent('starved', detailFor(currentChunkIndexRef.current))
@@ -2610,6 +2673,8 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
     engine: activeEngine.session.engine,
     engineVoice: activeEngine.voice,
     engineFallback: activeEngine.session.fallback,
+    rate,
+    setRate,
   }
 
   return playback
