@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('@/lib/auth/require-super-admin', () => ({ requireSuperAdmin: vi.fn(async () => undefined) }))
 vi.mock('@/lib/trends/trends', () => ({ getHomepageFeed: vi.fn(async () => ({ trendings: [], lastWeekSummary: null })) }))
 vi.mock('@/components/trending-list', () => ({ TrendingList: () => <div data-testid="trending-list" /> }))
@@ -32,6 +33,21 @@ describe('TrendingPage', () => {
     await expect(TrendingPage()).rejects.toThrow('REDIRECT')
     expect(requireSuperAdmin).toHaveBeenCalledWith('/trending')
     expect(getHomepageFeed).not.toHaveBeenCalled()
+  })
+
+  it('Trending header shows the week label and Reset weekly votes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 24, 12) })
+    try {
+      render(await TrendingPage())
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const header = screen.getByRole('heading', { level: 1, name: 'Trending' }).closest('section')!
+    expect(within(header).getByText('Week 2026-W52')).toBeVisible()
+    expect(within(header).getByRole('button', { name: 'Reset weekly votes' })).toBeEnabled()
+    // The week label alone: the page computes no vote total.
+    expect(header).not.toHaveTextContent(/\d+ votes/)
   })
 
   it('renders the trending list when the feed has items', async () => {

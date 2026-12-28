@@ -245,6 +245,9 @@ const items = (count: number, offset = 0) => Array.from({ length: count }, (_, i
   itemType: ItemType.News,
 }))
 
+/** The settings and copy buttons floating above the reader bar. */
+const floatingButtons = () => document.querySelector('[class*="items-end gap-3"]')
+
 // Every section carries its own first external link (plus a second one that
 // must never win), and each article its own source pattern.
 const linkedItems = (count: number) => items(count).map((item, index) => {
@@ -666,7 +669,17 @@ describe('ReadAllNewsPage continuous reader', () => {
       patternName: 'pattern-1',
     })
     // The taller bar reserves its strip (52px + 8px gap) on top of the old padding.
-    expect(screen.getByRole('main')).toHaveClass('pb-[15.75rem]')
+    // The bottom bar shows below lg, so --reader-bar-offset ends at lg.
+    expect(screen.getByRole('main')).toHaveClass('pb-[calc(var(--reader-bar-offset)+11.75rem)]', 'lg:pb-[5.75rem]')
+    expect(floatingButtons()).toHaveClass('bottom-[calc(var(--reader-bar-offset)+10.75rem)]', 'lg:bottom-[10.75rem]')
+  })
+
+  it('clears the bottom bar and the reader bar below lg without a vote strip', () => {
+    render(<ReadAllNewsPage initialItems={[]} totalItems={0} />)
+
+    expect(screen.queryByTestId('reader-vote-strip')).not.toBeInTheDocument()
+    expect(screen.getByRole('main')).toHaveClass('pb-[calc(var(--reader-bar-offset)+8rem)]', 'lg:pb-8')
+    expect(floatingButtons()).toHaveClass('bottom-[calc(var(--reader-bar-offset)+7rem)]', 'lg:bottom-[7rem]')
   })
 
   it('strip follows a section advance', async () => {

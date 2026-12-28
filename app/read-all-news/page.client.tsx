@@ -396,9 +396,10 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
   return (
     <div className="flex min-h-screen flex-col">
       <Header />
-      {/* Bottom padding reserves the floating bar; with the vote strip the bar
-          is 60px taller (min-h-[52px] strip + mb-2 gap). */}
-      <main className={`flex-1 container py-8 px-4 ${vote ? 'pb-[15.75rem] sm:pb-[5.75rem]' : 'pb-48 sm:pb-8'} max-w-2xl mx-auto`}>
+      {/* Bottom padding reserves the floating bar, below lg from its raised
+          --reader-bar-offset (app/globals.css): offset + 8rem. With the vote strip
+          the bar is 60px = 3.75rem taller (min-h-[52px] strip + mb-2 gap). */}
+      <main className={`flex-1 container py-8 px-4 ${vote ? 'pb-[calc(var(--reader-bar-offset)+11.75rem)] lg:pb-[5.75rem]' : 'pb-[calc(var(--reader-bar-offset)+8rem)] lg:pb-8'} max-w-2xl mx-auto`}>
         <h1 className="text-3xl font-bold mb-2">Read all news</h1>
         <p className="text-muted-foreground mb-8">
           Scroll through unvisited articles. Mark them as read when you're done.
@@ -448,8 +449,9 @@ export default function ReadAllNewsPage({ initialItems, totalItems }: ReadAllNew
       <Footer />
 
       {/* Floating utility buttons */}
-      {/* Kept clear of the floating bar, which grows 60px with the vote strip. */}
-      <div className={`fixed ${vote ? 'bottom-[14.75rem] sm:bottom-[10.75rem]' : 'bottom-[11rem] sm:bottom-[7rem]'} right-4 z-40 flex flex-col items-end gap-3`}>
+      {/* Kept clear of the floating bar, which grows 60px with the vote strip:
+          7rem above the bar's own offset below lg, 10.75rem with the strip. */}
+      <div className={`fixed ${vote ? 'bottom-[calc(var(--reader-bar-offset)+10.75rem)] lg:bottom-[10.75rem]' : 'bottom-[calc(var(--reader-bar-offset)+7rem)] lg:bottom-[7rem]'} right-4 z-40 flex flex-col items-end gap-3`}>
         {/* Settings button — wait for hydration so toggle has localStorage state */}
         {isHydrated && (
           <button
