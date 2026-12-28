@@ -52,6 +52,7 @@ Private, never cached (`Cache-Control: private, no-store` + `CDN-Cache-Control: 
 | `/news`, `/news/:slug*` | `requireSuperAdmin` + middleware session check |
 | `/read-all-news` | middleware session check |
 | `/trending` | `requireSuperAdmin` + middleware; `dynamic = 'force-dynamic'` |
+| `/api/content/unseen-count` | SuperAdmin session check in the route (403, no redirect), so it is deliberately not in `middleware.ts`; `dynamic = 'force-dynamic'` |
 
 `/bookmarks` is session-gated in middleware (redirects to `/` when logged out) but has no `vercel.json` entry and is not on the allowlist — uncached by default.
 
