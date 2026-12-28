@@ -880,6 +880,41 @@ describe('a voice chosen while the continuous reader is mounted', () => {
       expect(await playAgain(result)).toEqual({ rebuilt: 1 })
       expect(playRequests()).toEqual([[underPlayhead, 'edge', DEFAULT_TTS_VOICE, 'play']])
     })
+
+    it('a choice already applied does not rebuild again at the next Play', async () => {
+      const { result } = await startReading()
+      await emitTimeUpdate(12)
+      act(() => result.current.pause())
+      act(() => setStoredTtsVoice(CHOSEN))
+      expect(await playAgain(result)).toEqual({ rebuilt: 1 })
+
+      act(() => result.current.pause())
+      expect(await playAgain(result)).toEqual({ rebuilt: 0 })
+      expect(playRequests()).toEqual([])
+    })
+
+    it('OmniVoice audio is kept when the relay is merely down at the resume', async () => {
+      configureRelay()
+      const { result } = await startReading()
+      await emitTimeUpdate(12)
+      act(() => result.current.pause())
+      vi.mocked(probeRelay).mockImplementation(async () => false)
+
+      expect(await playAgain(result)).toEqual({ rebuilt: 0 })
+      expect(result.current.engineFallback).toBe(true)
+      expect(playRequests()).toEqual([])
+    })
+
+    it('Edge audio of a fallback is kept when OmniVoice is then switched off', async () => {
+      configureRelay()
+      const { result } = await pausedAfterFallback()
+      act(() => {
+        writeOmniVoiceSettings({ enabled: false })
+      })
+
+      expect(await playAgain(result)).toEqual({ rebuilt: 0 })
+      expect(playRequests()).toEqual([])
+    })
   })
 
   it('applies when a paused article is marked read and Play is pressed', async () => {
@@ -1029,6 +1064,51 @@ describe('a resume in another voice', () => {
     await play()
     expect(mse.appended).toEqual([2, 3, 4, 5])
     expect(requests().every(([, engine]) => engine === 'edge')).toBe(true)
+  })
+
+  it('the first Edge voice chosen again replaces what a fallback read in another', async () => {
+    const units = ['0', '1', '2', '3', '4', '5'].map((n) => `unit ${n}`)
+    configureRelay()
+    const { result, rerender } = renderHook(({ voice }) => useTTS('content', { voice, units }), {
+      initialProps: { voice: EDGE_VOICE },
+    })
+    const play = async () => {
+      await act(async () => {
+        await result.current.play()
+      })
+      await settle(30)
+    }
+    await play()
+    await emitTimeUpdate(5)
+    act(() => result.current.pause())
+
+    // Another Edge voice changes nothing for OmniVoice: its audio stays.
+    rerender({ voice: OTHER })
+    await play()
+    expect(mse.created).toBe(1)
+
+    // OmniVoice dies, and the session reads on in the Edge voice of this Play.
+    const held = mse.appended.length
+    omniVoiceServes([])
+    for (let unit = 1; unit <= held; unit += 1) await emitTimeUpdate(unit * 10 + 5)
+    await settle(30)
+    expect(result.current.currentChunkIndex).toBe(held)
+    expect(requests().find(([text, engine]) => text === units[held] && engine === 'edge')).toEqual([
+      units[held],
+      'edge',
+      OTHER,
+      'play',
+    ])
+    act(() => result.current.pause())
+
+    rerender({ voice: EDGE_VOICE })
+    vi.mocked(probeRelay).mockImplementation(async () => false)
+    vi.mocked(synthesizeSpeech).mockClear()
+    await play()
+    expect(mse.created).toBe(2)
+    expect(mse.appended[0]).toBe(held)
+    expect(requests()[0]).toEqual([units[held], 'edge', EDGE_VOICE, 'play'])
+    expect(requests().every(([, , voice]) => voice === EDGE_VOICE)).toBe(true)
   })
 
   it('speaks the unit under the playhead anew on the src-swap carrier', async () => {

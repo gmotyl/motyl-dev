@@ -1305,6 +1305,9 @@ export function useTTS(content: string, options: UseTTSOptions = {}) {
           const next = afterFailure(active.session, error)
           if (activeEngineRef.current === active && next !== active.session) {
             switchEngine({ session: next, voice: null })
+            // From here on the held audio has this session's Edge voice in it,
+            // which need not be the one stored when that audio was started.
+            if (heldChoiceRef.current) heldChoiceRef.current.edgeVoice = voiceRef.current
             logReaderEvent('engine-fallback', detailFor(index, failureKind(error)))
           }
           // Another unit's failure may have switched the session already; either
