@@ -24,3 +24,11 @@ Three consequences follow from the timeline outliving a section, and each is loa
 - Sections are no longer independent: a bug in the index translation shows up as *cross-section* symptoms — the listener hearing the previous section from its start while the UI shows the new one, or the article completing the instant a handoff begins. Any new timeline lookup must translate.
 - A carrier release cannot be performed synchronously inside `onComplete`. Two teardowns race there (the hook's own completion branch and the reader's `stop()`), both before any `setState` made there can commit, so a continuation flag read from a render snapshot is always stale at the moment of teardown. The release is recorded and flushed after the commit, which is what lets the continuing path skip it entirely.
 - The screen-off claim for a **section handoff while hidden** rests on this argument rather than on a bench measurement: the spike's rig had eight fixed fragments and no sections. Device verification of the reader is the only thing that closes that gap.
+
+## Amendment (2026-12-30): a new voice rebuilds at the next Play
+
+The decision stands: a section handoff appends, and it keeps the voice and the engine of the session it continues. What no longer holds is the remark that a voice change "rebuilds only incidentally".
+
+Choosing a voice still does not interrupt playback. The voice is now read at Play, and Play compares the choice with the one the held audio was made with. If the listener chose something else and this session can speak with it, Play drops the held audio, rebuilds the timeline on purpose and speaks the current unit again from its start. Before this, a resume played the old voice on to the end of the buffer. An engine that changed on its own, because the OmniVoice relay went down or came back, is not a choice and keeps the held audio.
+
+This fits the rule above: Play is a user action, not the auto-advance path. See `choiceChanged` in `hooks/useTTS.ts`.
